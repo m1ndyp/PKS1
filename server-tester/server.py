@@ -31,7 +31,7 @@ class Server:
         while True:
             try:
                 data, addr = self.sock.recvfrom(4096)
-                print(f"Received raw data from {addr}: {data}")
+                self.handle_message(data, addr)
             except Exception as e:
                 self.logger.log("SYSTEM", "ERROR", "SERVER", f"Error while receiving data: {e}")
 

@@ -52,7 +52,6 @@ def main():
         except OSError:
             print("Invalid IP address format")
 
-    port = 9000
     while True:
         port_str = input("Enter server port [9000]: ").strip()
         if not port_str:
@@ -67,8 +66,8 @@ def main():
         except ValueError:
             print("Port must be a whole number")
 
-        tester = Tester(ip, port)
-        tester.register("ThermoNode", "T-01")
+    tester = Tester(ip, port)
+    tester.register("ThermoNode", "T-01")
 
 if __name__ == "__main__":
     main()
