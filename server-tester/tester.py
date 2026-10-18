@@ -82,33 +82,71 @@ class Tester:
         self.server_addr = (server_ip, server_port)
         self.logger = Logger("tester.log", also_print = True)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.token = None
 
-    def register(self, sensor_type: str = "ThermoNode", sensor_id: str = "T-01"):
+        # Dict of 4 sensors, where sensor id -> sensor OBJECT
+        self.sensors = {
+            "T-01": Sensor("ThermoNode", "T-01"),
+            "W-01": Sensor("WindSense", "W-01"),
+            "R-01": Sensor("RainDetect", "R-01"),
+            "A-01": Sensor("AirQuality", "A-01")
+        }
+
+    def register(self, sensor_id: str):
         # Building of a register packet
+        sensor = self.sensors.get(sensor_id)
+        if not sensor:
+            print(f"Unknown sensor: {sensor_id}")
+            return False
+        
         register_msg = {
             "type": "REGISTER",
             "seq": 1,
-            "sensor_type": sensor_type,
-            "sensor_id": sensor_id
+            "sensor_type": sensor.sensor_type,
+            "sensor_id": sensor.sensor_id
         }
 
         #Send builded message to the server
         self.sock.sendto(json.dumps(register_msg).encode("utf-8"), self.server_addr)
-        self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor_type}:{sensor_id}", register_msg)
-
+        self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", register_msg)
         # Waiting for ACK from the server 
-        try: 
+        try:
             data, addr = self.sock.recvfrom(4096)
             reply = json.loads(data.decode("utf-8"))
-            self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor_type}:{sensor_id}", reply)
+            self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", reply)
             if reply.get("type") == "ACK":
-                self.token = reply.get("token")
-                self.logger.log("SYSTEM", "INFO", f"TESTER:{sensor_type}:{sensor_id}", f"Successfully registered, token: {self.token}")
-                print(f"\n Success, registered with token:{self.token}")
+                sensor.token = reply.get("token")
+                self.logger.log("SYSTEM", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Successfully registered, token: {sensor.token}")
+                print(f"\n Success, registered with token:{sensor.token}")
         except Exception as e:
-            self.logger.log("SYSTEM", "ERROR", f"TESTER:{sensor_type}:{sensor_id}", f"Error waiting for ACK: {e}")
+            self.logger.log("SYSTEM", "ERROR", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Error waiting for ACK: {e}")
 
+    def send_data_packet(self, sensor_id: str, custom_readings=None):
+        sensor = self.sensors.get(sensor_id)
+        if not sensor:
+            print(f"Unknown sensor: {sensor_id}")
+            return
+        if not sensor.token:
+            print(f"Sensor {sensor_id} is not registered yet, please, register it first")
+            return
+
+        # Build packet
+        packet = sensor.build_data_packet(custom_readings)
+
+        #Send by using UDP
+        self.sock.sendto(json.dumps(packet).encode("utf-8"), self.server_addr)
+        self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", packet)
+
+        # Wait for acknowledgment or RETRANSMIT_REQ
+        try:
+            data, i = self.sock.recvfrom(4096)
+            reply = json.loads(data.decode("utf-8"))
+            self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", reply)
+            if reply.get("type") == "ACK":
+                print(f"! {sensor_id} Data ACK confirmed for seq: {packet['seq']}")
+            elif reply.get("type") == "RETRANSMIT_REQ":
+                print(f"! {sensor_id} Server requested retransmission (bad CRC)")
+        except Exception as e:
+            self.logger.log("SYSTEM", "ERROR", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Error for waiting for ACK: {e}")
 
 def main():
     while True:
@@ -136,7 +174,10 @@ def main():
             print("Port must be a whole number")
 
     tester = Tester(ip, port)
-    tester.register("ThermoNode", "T-01")
+
+    tester.register("T-01")
+
+    tester.send_data_packet("T-01")
 
 if __name__ == "__main__":
     main()
