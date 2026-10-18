@@ -5,6 +5,7 @@ import os
 import random
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "helpful"))
+from crc import compute_crc, verify_crc
 from logger import Logger
 
 class Sensor:
@@ -47,6 +48,33 @@ class Sensor:
             }
         return {}
 
+    def build_data_packet(self, custom_readings=None) -> dict:
+        # If we wrote custom data for this packet we take it, in other way we just generate this data
+        readings = custom_readings if custom_readings else self.generate_data()
+
+        #Compute crc 
+        crc = compute_crc(readings)
+
+        # If we request the corruption
+        if self.corrupt_next:
+            # We change crc so the packet will not be 
+            crc = crc ^ 0xFFFFFFFF
+            self.corrupt_next = False
+
+        # Incrementing sequence. Important note: in our simulation 1 packet = 1 reading, in any possible way there will be a space for 1 reading(~170 bytes readings / 1472 bytes of possible data part)
+        self.seq += 1
+
+        packet = {
+            "type": "DATA",
+            "seq": self.seq,
+            "sensor_id": self.sensor_id,
+            "token": self.token,
+            **readings,# unpacking of all the weather readings directly into this dictionary. 67
+            "crc": crc
+        }
+
+        return packet
+    
 class Tester:
     def __init__(self, server_ip: str, server_port: int):
         self.server_ip = server_ip
