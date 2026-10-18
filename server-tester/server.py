@@ -7,6 +7,7 @@ import time
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "helpful"))
 
+from crc import verify_crc
 from logger import Logger
 
 class Server:
@@ -81,7 +82,53 @@ class Server:
 
             self.logger.log("MESSAGE", "INFO", "SERVER", ack_msg)
             self.logger.log("SYSTEM", "INFO", "SERVER", f"Registered new sensor {sensor_type}:{sensor_id} with token {token}")
+        elif msg_type == "DATA":
+            #Getting the information 
+            sensor_id = msg.get("sensor_id", "Unknown")
+            token = msg.get("token")
+            seq = msg.get("seq", 1)
+            received_crc = msg.get("crc")
 
+            #Validation of the session token
+            sensor = self.sensors.get(sensor_id)
+            if not sensor or sensor["token"] != token:
+                # I don't put here sensor_type, because it can be one more calculation for useless sensor
+                self.logger.log("SYSTEM", "WARNING", "SERVER", f"Rejected DATA from {sensor_id}, token is invalid or unknown")
+                return
+
+            sensor_type = sensor["type"]
+
+            # Then we want to extract only the needed data to calculate and check crc
+            weather_data = {k: v for k, v in msg.items() if k not in ("type", "sensor_id", "token", "seq", "crc")}
+            
+            if not verify_crc(weather_data, received_crc):
+                # verifying of crc is failed, log it and prepare retransmit request
+                self.logger.log("SYSTEM", "WARNING", "SERVER", f"Integrity check for {sensor_id}:{sensor_type} failed, retransmission requested")
+                retr_msg = {
+                    "type": "RETRANSMIT_REQ",
+                    "sensor_id": sensor_id,
+                    "ack_for": seq
+                }
+                self.sock.sendto(json.dumps(retr_msg).encode("utf-8"), addr)
+                self.logger.log("MESSAGE", "INFO", "SERVER", retr_msg)
+                return
+
+            # In another cycle our data is valid, so updating sensor activity 
+            sensor["last_seen"] = time.time()
+
+            # Log received data 
+            self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor_type}:{sensor_id}", msg)
+
+            # Preparing acknowledgment message about everything is ok
+            ack_msg = {
+                "type": "ACK",
+                "seq": 1,
+                "ack_for": seq
+            }
+
+            self.sock.sendto(json.dumps(ack_msg).encode("utf-8"), addr)
+            self.logger.log("MESSAGE","INFO","SERVER", ack_msg)
+            
 
 def main():
     while True:
