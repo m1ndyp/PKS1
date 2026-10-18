@@ -1,0 +1,4 @@
+2026-10-17T16:04:31.579Z | SYSTEM | INFO | SERVER | Server listening on 127.0.0.1:9000
+2026-10-17T16:04:42.842Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"REGISTER","seq":1,"sensor_type":"ThermoNode","sensor_id":"T-01"}
+2026-10-17T16:04:42.843Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":1,"token":"tok_c71a77"}
+2026-10-17T16:04:42.843Z | SYSTEM | INFO | SERVER | Registered new sensor ThermoNode:T-01 with token tok_c71a77
