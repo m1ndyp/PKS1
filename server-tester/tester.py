@@ -132,22 +132,39 @@ class Tester:
         # Build packet
         packet = sensor.build_data_packet(custom_readings)
 
-        #Send by using UDP
-        self.sock.sendto(json.dumps(packet).encode("utf-8"), self.server_addr)
-        self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", packet)
+        #Stop and wait loop, 1 original + 2 retries
+        max_attempts = 3
+        self.sock.settimeout(3.0)
 
-        # Wait for acknowledgment or RETRANSMIT_REQ
-        try:
-            data, i = self.sock.recvfrom(4096)
-            reply = json.loads(data.decode("utf-8"))
-            self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", reply)
-            if reply.get("type") == "ACK":
-                print(f"! {sensor_id} Data ACK confirmed for seq: {packet['seq']}")
-            elif reply.get("type") == "RETRANSMIT_REQ":
-                print(f"! {sensor_id} Server requested retransmission (bad CRC)")
-        except Exception as e:
-            self.logger.log("SYSTEM", "ERROR", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Error for waiting for ACK: {e}")
+        for attempt in range(1, max_attempts + 1):
+            #Send by using UDP
+            self.sock.sendto(json.dumps(packet).encode("utf-8"), self.server_addr)
+            if attempt == 1:
+                self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", packet)
+            else:
+                self.logger.log("MESSAGE", "WARNING", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Retransmitting seq {packet['seq']} (attempt){attempt}/{max_attempts}")
 
+            # Wait for acknowledgment or RETRANSMIT_REQ
+            try:
+                data, i = self.sock.recvfrom(4096)
+                reply = json.loads(data.decode("utf-8"))
+                self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", reply)
+                if reply.get("type") == "ACK" and reply.get('ack_for') == packet['seq']:
+                    print(f"! {sensor_id} Data ACK confirmed for seq: {packet['seq']}")
+                    #Success, so we don't need to continue working with this packet
+                    return
+                elif reply.get("type") == "RETRANSMIT_REQ" and reply.get('ack_for') == packet['seq']:
+                    print(f"! {sensor_id} Server requested retransmission (bad CRC)")
+                    # here is the thing, we have a ready calculated crc in our packet, but we can't calculate new crc using the packet with the ready crc
+                    clean_readings = {k: v for k, v in packet.items() if k not in ("type", "sensor_id", "token", "seq", "crc")}
+                    packet['crc'] = compute_crc(clean_readings)
+                    # DON'T return something, because we have to continue working with this packet
+            except socket.timeout:
+                print(f"No ACK received within 3 s for seq {packet['seq']} (attempt {attempt}/{max_attempts})")
+        #If loop finishes without returning, all of 3 attempts failed
+        self.logger.log("SYSTEM", "WARNING", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Packet seq {packet['seq']} discarded after {max_attempts}")
+        print(f"{sensor_id} Packet seq {packet['seq']} DISCARDED(no ack for 3 attempts)")
+        
 def main():
     while True:
         ip = input("Enter server IP to connect to [127.0.0.1]: ").strip()
@@ -176,6 +193,8 @@ def main():
     tester = Tester(ip, port)
 
     tester.register("T-01")
+    
+    tester.sensors["T-01"].corrupt_next = True
 
     tester.send_data_packet("T-01")
 

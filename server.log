@@ -1,10 +1,7 @@
-2026-10-17T16:04:31.579Z | SYSTEM | INFO | SERVER | Server listening on 127.0.0.1:9000
-2026-10-17T16:04:42.842Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"REGISTER","seq":1,"sensor_type":"ThermoNode","sensor_id":"T-01"}
-2026-10-17T16:04:42.843Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":1,"token":"tok_c71a77"}
-2026-10-17T16:04:42.843Z | SYSTEM | INFO | SERVER | Registered new sensor ThermoNode:T-01 with token tok_c71a77
-2026-10-18T13:56:13.011Z | SYSTEM | INFO | SERVER | Server listening on 127.0.0.1:9000
-2026-10-18T13:56:35.312Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"REGISTER","seq":1,"sensor_type":"ThermoNode","sensor_id":"T-01"}
-2026-10-18T13:56:35.313Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":1,"token":"tok_a0e2bb"}
-2026-10-18T13:56:35.314Z | SYSTEM | INFO | SERVER | Registered new sensor ThermoNode:T-01 with token tok_a0e2bb
-2026-10-18T13:56:35.315Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"DATA","seq":2,"sensor_id":"T-01","token":"tok_a0e2bb","temperature":-26.1,"humidity":61.7,"dew_point":-8.8,"pressure":1079.41,"crc":2136240679}
-2026-10-18T13:56:35.315Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":2}
+2026-10-20T09:20:29.323Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"REGISTER","seq":1,"sensor_type":"ThermoNode","sensor_id":"T-01"}
+2026-10-20T09:20:29.324Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":1,"token":"tok_ece725"}
+2026-10-20T09:20:29.324Z | SYSTEM | INFO | SERVER | Registered new sensor ThermoNode:T-01 with token tok_ece725
+2026-10-20T09:20:29.325Z | SYSTEM | WARNING | SERVER | Integrity check for T-01:ThermoNode failed, retransmission requested
+2026-10-20T09:20:29.325Z | MESSAGE | INFO | SERVER | {"type":"RETRANSMIT_REQ","sensor_id":"T-01","ack_for":2}
+2026-10-20T09:20:29.326Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"DATA","seq":2,"sensor_id":"T-01","token":"tok_ece725","temperature":-27.2,"humidity":89.4,"dew_point":-40.5,"pressure":856.26,"crc":2994342215}
+2026-10-20T09:20:29.326Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":2}
