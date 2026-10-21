@@ -214,6 +214,7 @@ class Tester:
             return
         sensor.corrupt_next = True
         print(f"[{sensor_id}] Will corrupt the CRC of the next packet")
+
         
 def main():
     while True:
@@ -240,13 +241,43 @@ def main():
         except ValueError:
             print("Port must be a whole number")
 
+    def get_valid_input(prompt: str, min_val: float, max_val: float, is_int: bool=False):
+        #Method for validating input, check if it's float or int and compare with max and min values
+        while True:
+            val_str = input(prompt).strip()
+            try:
+                if is_int:
+                    val = int(val_str)
+                else:
+                    val = float(val_str)
+
+                if min_val <= val <= max_val:
+                    return val
+                else:
+                    print(f"Value must be between {min_val} and {max_val}")
+            except ValueError:
+                expected_type = "a whole number" if is_int else "a number"
+                print(f"Invalid input: must be {expected_type}. Try again.")
+
     tester = Tester(ip, port)
 
-    tester.register("T-01")
+    tester.start_background_loop()
 
-    tester.sensors["T-01"].corrupt_next = True
+    while True:
+        print("\n ---- FIITMeteo Tester Menu ----")
+        print("1. Register all 4 sensors (UAT 1)")
+        print("2. Send custom data for a sensor (UAT 2)")
+        print("3. Inject CRC error into next packet (UAT 3)")
+        print("4. Toggle automatic sending on/off (UAT 4)")
+        print("5. Exit")
+        choice = input("Select an option (1-5): ").strip()
 
-    tester.send_data_packet("T-01")
+        if choice == 1:
+            tester.register_all()
+
+        if choice == 2:
+
+
 
 if __name__ == "__main__":
     main()
