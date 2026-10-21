@@ -32,6 +32,7 @@ class Server:
             print(f"Error: Could not bind to port {self.port}, exiting")
             return
         self.logger.log("SYSTEM", "INFO", "SERVER", f"Server listening on {self.ip}:{self.port}")
+        self.start_watchdog()
         self.listen()
 
     def listen(self):
@@ -123,7 +124,10 @@ class Server:
                 return
 
             # In another cycle our data is valid, so updating sensor activity 
+            # adding: added dropping of the keepalive_count and so on, because in fact it's answer, that shows that the server is alive
             sensor["last_seen"] = time.time()
+            sensor["keepalive_count"] = 0
+            sensor["is_idle"] = False
 
             # Log received data 
             self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor_type}:{sensor_id}", msg)
@@ -134,9 +138,26 @@ class Server:
                 "seq": 1,
                 "ack_for": seq
             }
-
+            
+            # Check if we should drop this ACK for testing(UAT5)
+            if self.drop_ack_count > 0 and (self.drop_ack_sensor is None or self.drop_ack_sensor == sensor_id):
+                self.drop_ack_count-=1
+                self.logger.log("SYSTEM", "WARNING", "SERVER", f"Simulated drop: ACK suppressed for{sensor_id} seq {seq} *{self.drop_ack_count} drops remaining")
+                print(f"[SERVER SIMULATION] Dropped ACK for {sensor_id} seq {seq}, ({self.drop_ack_count} drops remaining)")
+                return
+            
             self.sock.sendto(json.dumps(ack_msg).encode("utf-8"), addr)
             self.logger.log("MESSAGE","INFO","SERVER", ack_msg)
+        elif msg_type == "KEEPALIVE_ACK":
+            # If we get a reply from the tester, it means, that it's alive, so we are dropping keepalive_count and is_idle
+            sensor_id = msg.get("sensor_id")
+            token = msg.get("token")
+            sensor = self.sensors.get(sensor_id)
+            if sensor and sensor["token"] == token:
+                sensor["last_seen"] = time.time()
+                sensor["keepalive_count"] = 0
+                sensor["is_idle"] = False
+                self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor['type']}:{sensor_id}", msg)
 
     def watchdog_loop(self):
         # Background thread runs every second,
@@ -177,6 +198,9 @@ class Server:
                         self.sock.sendto(json.dumps(ka_msg).encode("utf-8"), info['addr'])
                         self.logger.log("MESSAGE", "INFO", "SERVER", ka_msg)
                 
+    def start_watchdog(self):
+        thread = threading.Thread(target=self.watchdog_loop, daemon=True)
+        thread.start()
 
 def main():
     while True:
