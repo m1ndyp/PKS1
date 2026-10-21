@@ -4,6 +4,7 @@ import sys
 import os
 import uuid
 import time
+import threading
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "helpful"))
 
@@ -17,6 +18,11 @@ class Server:
         self.logger = Logger("server.log", True)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sensors = {}
+        self.running = True
+
+        # drop the next X ACKs for UAT 5
+        self.drop_ack_count = 0
+        self.drop_ack_sensor = None
 
     def start(self):
         try:
@@ -63,7 +69,10 @@ class Server:
                 "token": token,
                 "type": sensor_type,
                 "addr": addr,
-                "last_seen": time.time()
+                "last_seen": time.time(),
+                "last_keepalive_sent": 0,
+                "keepalive_count": 0,
+                "is_idle": False
             }
 
             # Acknowledgment message
@@ -128,7 +137,46 @@ class Server:
 
             self.sock.sendto(json.dumps(ack_msg).encode("utf-8"), addr)
             self.logger.log("MESSAGE","INFO","SERVER", ack_msg)
-            
+
+    def watchdog_loop(self):
+        # Background thread runs every second,
+        # At 15s without data: logs SENSOR IDLEm sends KEEPALIVE every 5s
+        # After 3 unanswered KEEPALIVE pings (30s in total) logs, that SENSOR DISCONNECTED, invalidates token
+        # Method is logic for thread, not the thread itself.
+        while self.running:
+            time.sleep(1)
+            now = time.time()
+
+            for sensor_id, info in list(self.sensors.items()):
+                # Define idle_time
+                idle_time = now - info["last_seen"]
+
+                # If idle time is more than 15, send 3 keepalives every 5 second
+                if idle_time >= 15.0:
+                    if not info["is_idle"]:
+                        info["is_idle"] = True
+                        self.logger.log("SYSTEM", "INFO", "SERVER", f"SENSOR IDLE: {info['type']}:{sensor_id}")
+                    # Check if it's time to send a KEEPALIVE
+                    if now - info["last_keepalive_sent"] >= 5.0:
+                        info["keepalive_count"] += 1
+                        info["last_keepalive_sent"] = now
+
+                        # 3 KEEPALIVES without answer = 15 + 5 + 5 + 5 = 30
+                        if info["keepalive_count"] > 3:
+                            self.logger.log("SYSTEM", "INFO", "SERVER", f"SENSOR DISCONNECTED: {info['type']}:{sensor_id}")
+                            del self.sensors[sensor_id]
+                            print(f"[SERVER] Sensor {sensor_id} timed out (30s) - DISCONNECTED and token revoked \n")
+                            continue
+
+                        ka_msg = {
+                            "type": "KEEPALIVE",
+                            "seq": 1,
+                            "sensor_id": sensor_id,
+                            "token": info["token"]
+                        }
+                        self.sock.sendto(json.dumps(ka_msg).encode("utf-8"), info['addr'])
+                        self.logger.log("MESSAGE", "INFO", "SERVER", ka_msg)
+                
 
 def main():
     while True:

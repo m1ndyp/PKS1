@@ -179,7 +179,7 @@ class Tester:
                 # Send data packet only if the sensor has it's own token(so it's registered on the server) and if the option is_sending is turned on
                 if sensor.token and sensor.is_sending:
                     self.send_data_packet(sensor_id)
-        # THERE IS NO THREAD LOGIC IN THIS METHOD, so we can't call it directly, because there is not defined thread
+        # Method is logic for thread, not the thread itself
 
     def start_background_loop(self):
         # This function start the periodic_loop on the daemon(background) thread
