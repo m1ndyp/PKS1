@@ -1,7 +1,113 @@
-2026-10-20T09:20:29.323Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"REGISTER","seq":1,"sensor_type":"ThermoNode","sensor_id":"T-01"}
-2026-10-20T09:20:29.324Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":1,"token":"tok_ece725"}
-2026-10-20T09:20:29.324Z | SYSTEM | INFO | SERVER | Registered new sensor ThermoNode:T-01 with token tok_ece725
-2026-10-20T09:20:29.325Z | SYSTEM | WARNING | SERVER | Integrity check for T-01:ThermoNode failed, retransmission requested
-2026-10-20T09:20:29.325Z | MESSAGE | INFO | SERVER | {"type":"RETRANSMIT_REQ","sensor_id":"T-01","ack_for":2}
-2026-10-20T09:20:29.326Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"DATA","seq":2,"sensor_id":"T-01","token":"tok_ece725","temperature":-27.2,"humidity":89.4,"dew_point":-40.5,"pressure":856.26,"crc":2994342215}
-2026-10-20T09:20:29.326Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":2}
+2026-10-21T14:53:11.439Z | SYSTEM | INFO | SERVER | Server listening on 127.0.0.1:9000
+2026-10-21T14:53:28.609Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"REGISTER","seq":1,"sensor_type":"ThermoNode","sensor_id":"T-01"}
+2026-10-21T14:53:28.610Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":1,"token":"tok_ee4aa4"}
+2026-10-21T14:53:28.611Z | SYSTEM | INFO | SERVER | Registered new sensor ThermoNode:T-01 with token tok_ee4aa4
+2026-10-21T14:53:28.611Z | MESSAGE | INFO | TESTER:WindSense:W-01 | {"type":"REGISTER","seq":1,"sensor_type":"WindSense","sensor_id":"W-01"}
+2026-10-21T14:53:28.612Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":1,"token":"tok_58c915"}
+2026-10-21T14:53:28.612Z | SYSTEM | INFO | SERVER | Registered new sensor WindSense:W-01 with token tok_58c915
+2026-10-21T14:53:28.613Z | MESSAGE | INFO | TESTER:RainDetect:R-01 | {"type":"REGISTER","seq":1,"sensor_type":"RainDetect","sensor_id":"R-01"}
+2026-10-21T14:53:28.613Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":1,"token":"tok_ae59a0"}
+2026-10-21T14:53:28.614Z | SYSTEM | INFO | SERVER | Registered new sensor RainDetect:R-01 with token tok_ae59a0
+2026-10-21T14:53:28.614Z | MESSAGE | INFO | TESTER:AirQuality:A-01 | {"type":"REGISTER","seq":1,"sensor_type":"AirQuality","sensor_id":"A-01"}
+2026-10-21T14:53:28.615Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":1,"token":"tok_67db3e"}
+2026-10-21T14:53:28.615Z | SYSTEM | INFO | SERVER | Registered new sensor AirQuality:A-01 with token tok_67db3e
+2026-10-21T14:53:34.131Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"DATA","seq":2,"sensor_id":"T-01","token":"tok_ee4aa4","temperature":40.7,"humidity":91.9,"dew_point":9.4,"pressure":966.0,"crc":1618937581}
+2026-10-21T14:53:34.132Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":2}
+2026-10-21T14:53:34.132Z | MESSAGE | INFO | TESTER:WindSense:W-01 | {"type":"DATA","seq":2,"sensor_id":"W-01","token":"tok_58c915","wind_speed":20.1,"wind_gust":19.4,"wind_direction":144,"turbulence":0.8,"crc":922789128}
+2026-10-21T14:53:34.133Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":2}
+2026-10-21T14:53:34.134Z | MESSAGE | INFO | TESTER:RainDetect:R-01 | {"type":"DATA","seq":2,"sensor_id":"R-01","token":"tok_ae59a0","rainfall":107.1,"soil_moisture":6.5,"flood_risk":1,"rain_duration":37,"crc":2151154711}
+2026-10-21T14:53:34.134Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":2}
+2026-10-21T14:53:34.135Z | MESSAGE | INFO | TESTER:AirQuality:A-01 | {"type":"DATA","seq":2,"sensor_id":"A-01","token":"tok_67db3e","co2":3170,"ozone":296.8,"air_quality_index":274,"crc":1120466445}
+2026-10-21T14:53:34.135Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":2}
+2026-10-21T14:53:45.212Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"DATA","seq":3,"sensor_id":"T-01","token":"tok_ee4aa4","temperature":-39.0,"humidity":12.3,"dew_point":31.7,"pressure":873.02,"crc":3413178059}
+2026-10-21T14:53:45.213Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":3}
+2026-10-21T14:53:45.214Z | MESSAGE | INFO | TESTER:WindSense:W-01 | {"type":"DATA","seq":3,"sensor_id":"W-01","token":"tok_58c915","wind_speed":48.0,"wind_gust":5.6,"wind_direction":227,"turbulence":0.1,"crc":926875569}
+2026-10-21T14:53:45.215Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":3}
+2026-10-21T14:53:45.216Z | MESSAGE | INFO | TESTER:RainDetect:R-01 | {"type":"DATA","seq":3,"sensor_id":"R-01","token":"tok_ae59a0","rainfall":421.3,"soil_moisture":5.4,"flood_risk":3,"rain_duration":12,"crc":2792337940}
+2026-10-21T14:53:45.216Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":3}
+2026-10-21T14:53:45.217Z | MESSAGE | INFO | TESTER:AirQuality:A-01 | {"type":"DATA","seq":3,"sensor_id":"A-01","token":"tok_67db3e","co2":1239,"ozone":143.3,"air_quality_index":23,"crc":671171945}
+2026-10-21T14:53:45.218Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":3}
+2026-10-21T14:53:56.295Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"DATA","seq":4,"sensor_id":"T-01","token":"tok_ee4aa4","temperature":-30.4,"humidity":26.9,"dew_point":20.4,"pressure":954.68,"crc":1333664863}
+2026-10-21T14:53:56.296Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":4}
+2026-10-21T14:53:56.297Z | MESSAGE | INFO | TESTER:WindSense:W-01 | {"type":"DATA","seq":4,"sensor_id":"W-01","token":"tok_58c915","wind_speed":24.2,"wind_gust":4.5,"wind_direction":142,"turbulence":0.4,"crc":3956337487}
+2026-10-21T14:53:56.298Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":4}
+2026-10-21T14:53:56.299Z | MESSAGE | INFO | TESTER:RainDetect:R-01 | {"type":"DATA","seq":4,"sensor_id":"R-01","token":"tok_ae59a0","rainfall":325.7,"soil_moisture":91.7,"flood_risk":2,"rain_duration":0,"crc":2071253577}
+2026-10-21T14:53:56.299Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":4}
+2026-10-21T14:53:56.300Z | MESSAGE | INFO | TESTER:AirQuality:A-01 | {"type":"DATA","seq":4,"sensor_id":"A-01","token":"tok_67db3e","co2":4703,"ozone":97.1,"air_quality_index":234,"crc":3462480189}
+2026-10-21T14:53:56.302Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":4}
+2026-10-21T14:54:07.360Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"DATA","seq":5,"sensor_id":"T-01","token":"tok_ee4aa4","temperature":-40.5,"humidity":69.7,"dew_point":51.2,"pressure":1065.22,"crc":2937597999}
+2026-10-21T14:54:07.361Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":5}
+2026-10-21T14:54:07.362Z | MESSAGE | INFO | TESTER:WindSense:W-01 | {"type":"DATA","seq":5,"sensor_id":"W-01","token":"tok_58c915","wind_speed":25.2,"wind_gust":66.7,"wind_direction":242,"turbulence":0.7,"crc":1392417687}
+2026-10-21T14:54:07.362Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":5}
+2026-10-21T14:54:07.363Z | MESSAGE | INFO | TESTER:RainDetect:R-01 | {"type":"DATA","seq":5,"sensor_id":"R-01","token":"tok_ae59a0","rainfall":296.6,"soil_moisture":53.8,"flood_risk":0,"rain_duration":12,"crc":2428115241}
+2026-10-21T14:54:07.363Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":5}
+2026-10-21T14:54:07.364Z | MESSAGE | INFO | TESTER:AirQuality:A-01 | {"type":"DATA","seq":5,"sensor_id":"A-01","token":"tok_67db3e","co2":1453,"ozone":253.4,"air_quality_index":387,"crc":863248770}
+2026-10-21T14:54:07.364Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":5}
+2026-10-21T14:54:18.429Z | MESSAGE | INFO | TESTER:WindSense:W-01 | {"type":"DATA","seq":6,"sensor_id":"W-01","token":"tok_58c915","wind_speed":19.4,"wind_gust":12.9,"wind_direction":230,"turbulence":0.7,"crc":3206959621}
+2026-10-21T14:54:18.430Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":6}
+2026-10-21T14:54:18.432Z | MESSAGE | INFO | TESTER:RainDetect:R-01 | {"type":"DATA","seq":6,"sensor_id":"R-01","token":"tok_ae59a0","rainfall":76.9,"soil_moisture":57.1,"flood_risk":3,"rain_duration":39,"crc":2472023474}
+2026-10-21T14:54:18.432Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":6}
+2026-10-21T14:54:18.434Z | MESSAGE | INFO | TESTER:AirQuality:A-01 | {"type":"DATA","seq":6,"sensor_id":"A-01","token":"tok_67db3e","co2":3393,"ozone":293.1,"air_quality_index":377,"crc":893102478}
+2026-10-21T14:54:18.434Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":6}
+2026-10-21T14:54:22.499Z | SYSTEM | INFO | SERVER | SENSOR IDLE: ThermoNode:T-01
+2026-10-21T14:54:22.501Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"T-01","token":"tok_ee4aa4"}
+2026-10-21T14:54:22.758Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"KEEPALIVE_ACK","sensor_id":"T-01","token":"tok_ee4aa4"}
+2026-10-21T14:54:29.425Z | MESSAGE | INFO | TESTER:RainDetect:R-01 | {"type":"DATA","seq":7,"sensor_id":"R-01","token":"tok_ae59a0","rainfall":343.2,"soil_moisture":41.0,"flood_risk":1,"rain_duration":55,"crc":3880329339}
+2026-10-21T14:54:29.428Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":7}
+2026-10-21T14:54:29.430Z | MESSAGE | INFO | TESTER:AirQuality:A-01 | {"type":"DATA","seq":7,"sensor_id":"A-01","token":"tok_67db3e","co2":4826,"ozone":174.0,"air_quality_index":2,"crc":4069249301}
+2026-10-21T14:54:29.432Z | MESSAGE | INFO | SERVER | {"type":"ACK","seq":1,"ack_for":7}
+2026-10-21T14:54:33.508Z | SYSTEM | INFO | SERVER | SENSOR IDLE: WindSense:W-01
+2026-10-21T14:54:33.509Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"W-01","token":"tok_58c915"}
+2026-10-21T14:54:33.748Z | MESSAGE | INFO | TESTER:WindSense:W-01 | {"type":"KEEPALIVE_ACK","sensor_id":"W-01","token":"tok_58c915"}
+2026-10-21T14:54:38.513Z | SYSTEM | INFO | SERVER | SENSOR IDLE: ThermoNode:T-01
+2026-10-21T14:54:38.514Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"T-01","token":"tok_ee4aa4"}
+2026-10-21T14:54:39.176Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"KEEPALIVE_ACK","sensor_id":"T-01","token":"tok_ee4aa4"}
+2026-10-21T14:54:44.523Z | SYSTEM | INFO | SERVER | SENSOR IDLE: RainDetect:R-01
+2026-10-21T14:54:44.524Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"R-01","token":"tok_ae59a0"}
+2026-10-21T14:54:44.524Z | SYSTEM | INFO | SERVER | SENSOR IDLE: AirQuality:A-01
+2026-10-21T14:54:44.525Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"A-01","token":"tok_67db3e"}
+2026-10-21T14:54:44.592Z | MESSAGE | INFO | TESTER:RainDetect:R-01 | {"type":"KEEPALIVE_ACK","sensor_id":"R-01","token":"tok_ae59a0"}
+2026-10-21T14:54:45.593Z | MESSAGE | INFO | TESTER:AirQuality:A-01 | {"type":"KEEPALIVE_ACK","sensor_id":"A-01","token":"tok_67db3e"}
+2026-10-21T14:54:49.528Z | SYSTEM | INFO | SERVER | SENSOR IDLE: WindSense:W-01
+2026-10-21T14:54:49.530Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"W-01","token":"tok_58c915"}
+2026-10-21T14:54:49.914Z | MESSAGE | INFO | TESTER:WindSense:W-01 | {"type":"KEEPALIVE_ACK","sensor_id":"W-01","token":"tok_58c915"}
+2026-10-21T14:54:54.533Z | SYSTEM | INFO | SERVER | SENSOR IDLE: ThermoNode:T-01
+2026-10-21T14:54:54.534Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"T-01","token":"tok_ee4aa4"}
+2026-10-21T14:54:55.346Z | MESSAGE | INFO | TESTER:ThermoNode:T-01 | {"type":"KEEPALIVE_ACK","sensor_id":"T-01","token":"tok_ee4aa4"}
+2026-10-21T14:55:00.538Z | SYSTEM | INFO | SERVER | SENSOR IDLE: RainDetect:R-01
+2026-10-21T14:55:00.539Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"R-01","token":"tok_ae59a0"}
+2026-10-21T14:55:00.791Z | MESSAGE | INFO | TESTER:RainDetect:R-01 | {"type":"KEEPALIVE_ACK","sensor_id":"R-01","token":"tok_ae59a0"}
+2026-10-21T14:55:01.546Z | SYSTEM | INFO | SERVER | SENSOR IDLE: AirQuality:A-01
+2026-10-21T14:55:01.547Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"A-01","token":"tok_67db3e"}
+2026-10-21T14:55:01.794Z | MESSAGE | INFO | TESTER:AirQuality:A-01 | {"type":"KEEPALIVE_ACK","sensor_id":"A-01","token":"tok_67db3e"}
+2026-10-21T14:55:05.551Z | SYSTEM | INFO | SERVER | SENSOR IDLE: WindSense:W-01
+2026-10-21T14:55:05.552Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"W-01","token":"tok_58c915"}
+2026-10-21T14:55:06.119Z | MESSAGE | INFO | TESTER:WindSense:W-01 | {"type":"KEEPALIVE_ACK","sensor_id":"W-01","token":"tok_58c915"}
+2026-10-21T14:55:10.554Z | SYSTEM | INFO | SERVER | SENSOR IDLE: ThermoNode:T-01
+2026-10-21T14:55:10.555Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"T-01","token":"tok_ee4aa4"}
+2026-10-21T14:55:15.558Z | SYSTEM | ERROR | SERVER | Error while receiving data: [WinError 10054] An existing connection was forcibly closed by the remote host
+2026-10-21T14:55:16.561Z | SYSTEM | INFO | SERVER | SENSOR IDLE: RainDetect:R-01
+2026-10-21T14:55:16.561Z | SYSTEM | ERROR | SERVER | Error while receiving data: [WinError 10054] An existing connection was forcibly closed by the remote host
+2026-10-21T14:55:16.561Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"R-01","token":"tok_ae59a0"}
+2026-10-21T14:55:17.562Z | SYSTEM | INFO | SERVER | SENSOR IDLE: AirQuality:A-01
+2026-10-21T14:55:17.563Z | SYSTEM | ERROR | SERVER | Error while receiving data: [WinError 10054] An existing connection was forcibly closed by the remote host
+2026-10-21T14:55:17.563Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"A-01","token":"tok_67db3e"}
+2026-10-21T14:55:20.565Z | SYSTEM | ERROR | SERVER | Error while receiving data: [WinError 10054] An existing connection was forcibly closed by the remote host
+2026-10-21T14:55:20.566Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"T-01","token":"tok_ee4aa4"}
+2026-10-21T14:55:21.567Z | SYSTEM | INFO | SERVER | SENSOR IDLE: WindSense:W-01
+2026-10-21T14:55:21.568Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"W-01","token":"tok_58c915"}
+s forcibly closed by the remote host
+2026-10-21T14:55:21.569Z | SYSTEM | ERROR | SERVER | Error while receiving data: [WinError 10054] An existing connection was forcibly closed by the remote host
+2026-10-21T14:55:21.569Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"R-01","token":"tok_ae59a0"}
+2026-10-21T14:55:22.570Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"A-01","token":"tok_67db3e"}
+2026-10-21T14:55:22.570Z | SYSTEM | ERROR | SERVER | Error while receiving data: [WinError 10054] An existing connection was forcibly closed by the remote host
+2026-10-21T14:55:25.572Z | SYSTEM | INFO | SERVER | SENSOR DISCONNECTED: ThermoNode:T-01
+2026-10-21T14:55:26.574Z | SYSTEM | ERROR | SERVER | Error while receiving data: [WinError 10054] An existing connection was forcibly closed by the remote host
+2026-10-21T14:55:26.574Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"W-01","token":"tok_58c915"}
+2026-10-21T14:55:26.575Z | MESSAGE | INFO | SERVER | {"type":"KEEPALIVE","seq":1,"sensor_id":"R-01","token":"tok_ae59a0"}
+2026-10-21T14:55:26.575Z | SYSTEM | ERROR | SERVER | Error while receiving data: [WinError 10054] An existing connection was forcibly closed by the remote host
+2026-10-21T14:55:27.576Z | SYSTEM | ERROR | SERVER | Error while receiving data: [WinError 10054] An existing connection was forcibly closed by the remote host
+2026-10-21T14:55:31.579Z | SYSTEM | ERROR | SERVER | Error while receiving data: [WinError 10054] An existing connection was forcibly closed by the remote host
+2026-10-21T14:55:31.579Z | SYSTEM | INFO | SERVER | SENSOR DISCONNECTED: RainDetect:R-01
+2026-10-21T14:55:32.580Z | SYSTEM | INFO | SERVER | SENSOR DISCONNECTED: AirQuality:A-01
+2026-10-21T14:55:36.582Z | SYSTEM | INFO | SERVER | SENSOR DISCONNECTED: WindSense:W-01

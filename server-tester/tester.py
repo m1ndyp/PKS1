@@ -170,15 +170,22 @@ class Tester:
 
     def periodic_loop(self):
         # Loop that works until program is running, the task is to send data every 10 seconds
+        second_counter = 0
         while self.running:
             # Defines periodic 10 seconds
-            time.sleep(10)
+            # CHANGING: time.sleep(10) is changed on check_and_reply_keepalive
+            time.sleep(1)
+            self.check_and_reply_keepalive()
             if not self.running:
                 break
-            for sensor_id, sensor in list(self.sensors.items()):
-                # Send data packet only if the sensor has it's own token(so it's registered on the server) and if the option is_sending is turned on
-                if sensor.token and sensor.is_sending:
-                    self.send_data_packet(sensor_id)
+            second_counter += 1
+            
+            if second_counter >= 10:
+                second_counter = 0
+                for sensor_id, sensor in list(self.sensors.items()):
+                    # Send data packet only if the sensor has it's own token(so it's registered on the server) and if the option is_sending is turned on
+                    if sensor.token and sensor.is_sending:
+                        self.send_data_packet(sensor_id)
         # Method is logic for thread, not the thread itself
 
     def check_and_reply_keepalive(self):

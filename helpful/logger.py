@@ -22,6 +22,7 @@ class Logger:
 
         with open(self.filename, "a", encoding="utf-8") as f: # setting encoding is for the unexpected values in sensors
             f.write(line + "\n")
+            f.flush()
 
         if self.also_print:
             print(line)
