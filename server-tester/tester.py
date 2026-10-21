@@ -272,10 +272,10 @@ def main():
         print("5. Exit")
         choice = input("Select an option (1-5): ").strip()
 
-        if choice == 1:
+        if choice == "1":
             tester.register_all()
 
-        elif choice == 2:
+        elif choice == "2":
             s_id = input("Enter sensor ID (T-01, W-01, R-01, A-01): ").strip()
             sensor = tester.sensors.get(s_id)
             # Validation if this sensor is registered and exists
@@ -318,6 +318,6 @@ def main():
             print("Exiting tester...")
             tester.running = False
             break
-        
+
 if __name__ == "__main__":
     main()
