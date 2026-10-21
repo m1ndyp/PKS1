@@ -181,6 +181,32 @@ class Tester:
                     self.send_data_packet(sensor_id)
         # Method is logic for thread, not the thread itself
 
+    def check_and_reply_keepalive(self):
+        "Checks if a KEEPALIVE packet arrived and replies with KEEPALIVE_ACK"
+        "We implement it in isolated method, because I want to use the time we are waiting between 10 seconds of sending packets"
+        try: 
+            # Crucial: 0.1s timeout prevents recvfrom from blocking this background thread forever 
+            # when no message is waiting. Without this, the 10-second timer would freeze completely 
+            self.sock.settimeout(0.1)
+            data, i = self.sock.recvfrom(4096)
+            msg = json.loads(data.decode("utf-8"))
+            if msg.get("type") == "KEEPALIVE":
+                s_id = msg.get("sensor_id")
+                tok = msg.get("token")
+                sensor = self.sensors.get(s_id)
+                # Reply that we are alive
+                if sensor and sensor.token == tok:
+                    reply = {
+                        "type": "KEEPALIVE_ACK",
+                        "sensor_id": s_id,
+                        "token": tok
+                    }
+                    self.sock.sendto(json.dumps(reply).encode("utf-8"), self.server_addr)
+                    self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{s_id}", reply)
+                    print(f"[{s_id}] Responded to KEEPALIVE")
+        except(socket.timeout, OSError):
+            pass
+
     def start_background_loop(self):
         # This function start the periodic_loop on the daemon(background) thread
         # Daemon is used for when the program closed, this thread also stops with the program
