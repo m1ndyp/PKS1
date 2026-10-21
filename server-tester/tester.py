@@ -275,9 +275,49 @@ def main():
         if choice == 1:
             tester.register_all()
 
-        if choice == 2:
+        elif choice == 2:
+            s_id = input("Enter sensor ID (T-01, W-01, R-01, A-01): ").strip()
+            sensor = tester.sensors.get(s_id)
+            # Validation if this sensor is registered and exists
+            if not sensor or not sensor.token:
+                print("Sensor not found or not registered yet")
+                # Return the user back to the menu
+                continue
+            custom = {}
+            if sensor.sensor_type == "ThermoNode":
+                custom["temperature"] = get_valid_input("Enter temperature (-50.0-60.0): ", -50.0, 60.0)
+                custom["humidity"] = get_valid_input("Enter humidity (0.0-100.0): ", 0.0, 100.0)
+                custom["dew_point"] = get_valid_input("Enter dew point (-50.0-60.0): ", -50.0, 60.0)
+                custom["pressure"] = get_valid_input("Enter pressure (800.00-1100.00): ", 800.0, 1100.0)
+            elif sensor.sensor_type == "WindSense":
+                custom["wind_speed"] = get_valid_input("Enter wind speed (0.0-50.0): ", 0.0, 50.0)
+                custom["wind_gust"] = get_valid_input("Enter wind gust (0.0-70.0): ", 0.0, 70.0)
+                custom["wind_direction"] = get_valid_input("Enter wind direction (0-359): ", 0, 359, is_int=True)
+                custom["turbulence"] = get_valid_input("Enter turbulence (0.0-1.0): ", 0.0, 1.0)
+            elif sensor.sensor_type == "RainDetect":
+                custom["rainfall"] = get_valid_input("Enter rainfall (0.0-500.0): ", 0.0, 500.0)
+                custom["soil_moisture"] = get_valid_input("Enter soil moisture (0.0-100.0): ", 0.0, 100.0)
+                custom["flood_risk"] = get_valid_input("Enter flood risk (0-none, 1-low, 2-med, 3-high): ", 0, 3, is_int=True)
+                custom["rain_duration"] = get_valid_input("Enter rain duration in min (0-60): ", 0, 60, is_int=True)
+            elif sensor.sensor_type == "AirQuality":
+                custom["co2"] = get_valid_input("Enter CO2 in ppm (300-5000): ", 300, 5000, is_int=True)
+                custom["ozone"] = get_valid_input("Enter ozone (0.0-500.0): ", 0.0, 500.0)
+                custom["air_quality_index"] = get_valid_input("Enter AQI (0-500): ", 0, 500, is_int=True)
 
+            tester.send_data_packet(s_id, custom_readings=custom)
 
+        elif choice == "3":
+            s_id = input("Enter sensor ID to corrupt (T-01, W-01, R-01, A-01): ").strip()
+            tester.inject_error(s_id)
 
+        elif choice == "4":
+            s_id = input("Enter sensor ID to toggle (T-01, W-01, R-01, A-01): ").strip()
+            tester.toggle_sensor_sending(s_id) 
+
+        elif choice == "5":
+            print("Exiting tester...")
+            tester.running = False
+            break
+        
 if __name__ == "__main__":
     main()
