@@ -168,6 +168,18 @@ class Tester:
         self.logger.log("SYSTEM", "WARNING", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Packet seq {packet['seq']} discarded after {max_attempts}")
         print(f"{sensor_id} Packet seq {packet['seq']} DISCARDED(no ack for 3 attempts)")
 
+    def periodic_loop(self):
+        # Loop that works until program is running, the task is to send data every 10 seconds
+        while self.running:
+            # Defines periodic 10 seconds
+            time.sleep(10)
+            if not self.running:
+                break
+            for sensor_id, sensor in list(self.sensors.items()):
+                # Send data packet only if the sensor has it's own token(so it's registered on the server) and if the option is_sending is turned on
+                if sensor.token and sensor.is_sending:
+                    self.send_data_packet(sensor_id)
+
 
         
 def main():
