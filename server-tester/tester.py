@@ -7,6 +7,8 @@ import threading
 import time
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "helpful"))
+sys.path.append(os.path.join(os.path.dirname(__file__), "helpful"))
+
 from crc import compute_crc, verify_crc
 from logger import Logger
 
@@ -82,7 +84,7 @@ class Tester:
         self.server_ip = server_ip
         self.server_port = server_port
         self.server_addr = (server_ip, server_port)
-        self.logger = Logger("tester.log", also_print = True)
+        self.logger = Logger("tester.log", also_print = False)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.running = True
 
@@ -153,7 +155,8 @@ class Tester:
                 reply = json.loads(data.decode("utf-8"))
                 self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", reply)
                 if reply.get("type") == "ACK" and reply.get('ack_for') == packet['seq']:
-                    print(f"! {sensor_id} Data ACK confirmed for seq: {packet['seq']}")
+                    if custom_readings is not None:
+                        print(f"! {sensor_id} Data ACK confirmed for seq: {packet['seq']}")
                     #Success, so we don't need to continue working with this packet
                     return
                 elif reply.get("type") == "RETRANSMIT_REQ" and reply.get('ack_for') == packet['seq']:

@@ -7,6 +7,7 @@ import time
 import threading
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "helpful"))
+sys.path.append(os.path.join(os.path.dirname(__file__), "helpful"))
 
 from crc import verify_crc
 from logger import Logger
@@ -15,14 +16,14 @@ class Server:
     def __init__(self, ip:str, port: int):
         self.ip = ip
         self.port = port
-        self.logger = Logger("server.log", True)
+        self.logger = Logger("server.log", False)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sensors = {}
         self.running = True
 
         # drop the next X ACKs for UAT 5
-        self.drop_ack_count = 5
-        self.drop_ack_sensor = "T-01"
+        self.drop_ack_count = 0
+        self.drop_ack_sensor = None
 
     def start(self):
         try:
@@ -148,6 +149,7 @@ class Server:
             
             self.sock.sendto(json.dumps(ack_msg).encode("utf-8"), addr)
             self.logger.log("MESSAGE","INFO","SERVER", ack_msg)
+            
         elif msg_type == "KEEPALIVE_ACK":
             # If we get a reply from the tester, it means, that it's alive, so we are dropping keepalive_count and is_idle
             sensor_id = msg.get("sensor_id")
