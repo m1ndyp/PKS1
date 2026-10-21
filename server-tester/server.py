@@ -21,8 +21,8 @@ class Server:
         self.running = True
 
         # drop the next X ACKs for UAT 5
-        self.drop_ack_count = 0
-        self.drop_ack_sensor = None
+        self.drop_ack_count = 5
+        self.drop_ack_sensor = "T-01"
 
     def start(self):
         try:

@@ -248,6 +248,21 @@ class Tester:
         sensor.corrupt_next = True
         print(f"[{sensor_id}] Will corrupt the CRC of the next packet")
 
+    def toggle_all_sending(self):
+        #QA method
+        #Toggles data sending on/off for ALL sensors at once 
+        # Check current state of first sensor to decide whether we are turning all ON or OFF
+        first_sensor = next(iter(self.sensors.values()))
+        new_state = not first_sensor.is_sending
+
+        for s_id, sensor in self.sensors.items():
+            sensor.is_sending = new_state
+            status = "ENABLED" if sensor.is_sending else "PAUSED"
+            self.logger.log("SYSTEM", "INFO", f"TESTER:{sensor.sensor_type}:{s_id}", f"Data sending {status}")
+
+        status = "ENABLED" if new_state else "PAUSED"
+        print(f"\n--> All sensors data sending is now {status}!\n")
+
         
 def main():
     while True:
@@ -344,8 +359,11 @@ def main():
             tester.inject_error(s_id)
 
         elif choice == "4":
-            s_id = input("Enter sensor ID to toggle (T-01, W-01, R-01, A-01): ").strip()
-            tester.toggle_sensor_sending(s_id) 
+            s_id = input("Enter sensor ID to toggle (T-01, W-01, R-01, A-01) or write all to manipulate with each one: ").strip()
+            if not s_id or s_id.lower() == "all":
+                tester.toggle_all_sending()
+            else:
+                tester.toggle_sensor_sending(s_id)
 
         elif choice == "5":
             print("Exiting tester...")
