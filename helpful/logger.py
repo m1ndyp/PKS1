@@ -6,7 +6,8 @@ class Logger:
         self.filename = filename
         self.also_print = also_print
 
-        with open(self.filename, "a", encoding="utf-8") as f:
+        #There is w, because I want each session to be logged from nothing
+        with open(self.filename, "w", encoding="utf-8") as f:
             pass
 
     def log(self,log_type, level, source, event):
