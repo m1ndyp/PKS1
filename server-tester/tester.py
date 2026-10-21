@@ -3,6 +3,8 @@ import json
 import sys
 import os
 import random
+import threading
+import time
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "helpful"))
 from crc import compute_crc, verify_crc
@@ -82,6 +84,7 @@ class Tester:
         self.server_addr = (server_ip, server_port)
         self.logger = Logger("tester.log", also_print = True)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.running = True
 
         # Dict of 4 sensors, where sensor id -> sensor OBJECT
         self.sensors = {
@@ -164,6 +167,8 @@ class Tester:
         #If loop finishes without returning, all of 3 attempts failed
         self.logger.log("SYSTEM", "WARNING", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Packet seq {packet['seq']} discarded after {max_attempts}")
         print(f"{sensor_id} Packet seq {packet['seq']} DISCARDED(no ack for 3 attempts)")
+
+
         
 def main():
     while True:
@@ -193,7 +198,7 @@ def main():
     tester = Tester(ip, port)
 
     tester.register("T-01")
-    
+
     tester.sensors["T-01"].corrupt_next = True
 
     tester.send_data_packet("T-01")
