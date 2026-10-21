@@ -187,7 +187,22 @@ class Tester:
         thread = threading.Thread(target=self.periodic_loop, daemon=True)
         thread.start()
 
-    
+    def register_all(self):
+        # Registers all the sensors (UAT1)
+        for sensor_id in self.sensors:
+            self.register(sensor_id)
+
+    def toggle_sensor_sending(self, sensor_id: str):
+        # Method for pause and resume data sending
+        sensor = self.sensors.get(sensor_id)
+        if not sensor:
+            print(f"Unknown sensor {sensor_id}")
+            return
+        # We are not hardcoding there, so it can be change in both ways, either turning on sending the data or turning off
+        sensor.is_sending = not sensor.is_sending
+        status = "ENABLED" if sensor.is_sending else "PAUSED"
+        self.logger.log("SYSTEM", "INFO", f"TESTER:{sensor.sensor_type}:{sensor.sensor_id}", f"Data sending {status}")
+        print(f"[{sensor_id}] Data sending is now {status}!")
 
         
 def main():
