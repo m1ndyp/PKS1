@@ -193,8 +193,9 @@ class Tester:
             self.register(sensor_id)
 
     def toggle_sensor_sending(self, sensor_id: str):
-        # Method for pause and resume data sending
+        # Method for pause and resume data sending (UAT4)
         sensor = self.sensors.get(sensor_id)
+        #Basic check if the sensor exists
         if not sensor:
             print(f"Unknown sensor {sensor_id}")
             return
@@ -204,6 +205,15 @@ class Tester:
         self.logger.log("SYSTEM", "INFO", f"TESTER:{sensor.sensor_type}:{sensor.sensor_id}", f"Data sending {status}")
         print(f"[{sensor_id}] Data sending is now {status}!")
 
+    def inject_error(self, sensor_id: str):
+        "Tells a sensor to corrupt next packet (UAT3)"
+        sensor = self.sensors.get(sensor_id)
+        #Basic check if the sensor exists
+        if not sensor:
+            print(f"Unknown sensor: {sensor_id}")
+            return
+        sensor.corrupt_next = True
+        print(f"[{sensor_id}] Will corrupt the CRC of the next packet")
         
 def main():
     while True:
