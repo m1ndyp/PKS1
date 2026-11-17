@@ -101,3 +101,26 @@ def field_bits(f_min, f_max, scale) -> int:
 def payload_length(sensor_type: str) -> int:
     total_bits = sum(field_bits(min, max, scale) for i, min, max, scale in SENSOR_FIELDS[sensor_type])
     return (total_bits + 7) // 8
+
+
+def make_sensor_id(type_code: int, num: int) -> str:
+    # sensor representation (0, 1) -> T-01
+    return f"{SENSOR_PREFIX[type_code]}-{num:02d}"
+
+def parse_sensor_id(sensor_id: str):
+    # validates the format and range of sensor
+    prefix, i, num_str = sensor_id.strip().upper().partition("-")
+    if prefix not in SENSOR_PREFIX or not num_str.isdigit():
+        raise ValueError(f"Invalid sensor id '{sensor_id}', expected format like 'T-01' ")
+    num = int(num_str)
+    if not (0 <= num <= MAX_SENSOR_NUM):
+        raise ValueError(f"Sensor number must be between 0 and {MAX_SENSOR_NUM}")
+    return SENSOR_PREFIX.index(prefix), num
+
+def pack_sensor(type_code: int, num: int) -> int:
+    # Combine 2-bit type and 14-bit num into a 16-bit int
+    return (type_code << 14) | num
+
+def unpack_sensor(value: int):
+    # Makes the opposite of pack_sensor
+    return (value >> 14), (value & MAX_SENSOR_NUM)
