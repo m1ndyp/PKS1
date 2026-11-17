@@ -1,11 +1,13 @@
-import zlib
-import json
+def compute_crc(data: bytes) -> int:
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for i in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+        return crc
 
-def compute_crc(data_dict: dict) -> int:
-    #Compute a 32-bit CRC over the given dictionary
-    #Keys are sorted 
-    serialized = json.dumps(data_dict, sort_keys = True)
-    return zlib.crc32(serialized.encode("utf-8"))
-
-def verify_crc(data_dict: dict, expected_crc: int) -> bool:
-    return compute_crc(data_dict) == expected_crc
+def verify_crc(data: bytes, expected_crc: int) -> bool:
+    return compute_crc(data) == expected_crc
