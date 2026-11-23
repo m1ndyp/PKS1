@@ -124,3 +124,190 @@ def pack_sensor(type_code: int, num: int) -> int:
 def unpack_sensor(value: int):
     # Makes the opposite of pack_sensor
     return (value >> 14), (value & MAX_SENSOR_NUM)
+
+def encode_payload(sensor_type: str, readings: dict) -> bytes:
+    # packing all the weather measurements of a sensor into binary bytes
+    acc = 0
+    total_bits = 0
+    for name, f_min, f_max, scale in SENSOR_FIELDS[sensor_type]:
+        value = readings[name]
+        # we need this check because every field is allocated with fixed amount of bits
+        # so if this value is out of range, there can be a problem with decoding this because 
+        # it breaks a whole bit stream
+        if not (f_min <= value <= f_max):
+            raise ValueError(f"{name}={value} is out of range [{f_min}, {f_max}]")
+
+        # we find a "tick" for value in range, if it's negative value - -f_min in any way gives
+        # positive value
+        raw = round((value - f_min) * scale)
+        bits = field_bits(f_min, f_max, scale)
+
+        acc = (acc << bits) | raw
+        total_bits += bits
+
+    # We can send only bits divisible by 8, so if there is not an int number, 
+    # we round it up to the int byte by adding 7 bits
+    length = (total_bits + 7) // 8
+    acc <<= (length * 8 - total_bits)
+
+    return acc.to_bytes(length, "big")
+
+def decode_payload(sensor_type: str, data: bytes) -> dict:
+    # makes the opposite of encoding
+    fields = SENSOR_FIELDS[sensor_type]
+    total_bits = sum(field_bits(mn, mx, sc) for i, mn, mx, sc in fields)
+
+    acc = int.from_bytes(data, "big") >> (len(data) * 8 - total_bits)
+
+    readings = {}
+    for name, f_min, f_max, scale in reversed(fields):
+        bits = field_bits(f_min, f_max, scale)
+        raw = acc & ((1 << bits) - 1)
+        acc >>= bits
+
+        if scale == 1:
+            readings[name] = int(f_min + raw)
+        else:
+            decimals = len(str(scale)) - 1
+            readings[name] = round(f_min + (raw / scale), decimals)
+
+    return dict(reversed(list(readings.items())))
+
+def header(msg_type: int, flags: int, seq: int) -> bytes:
+    # Builds the common 2-byte header: byte 0 - Type(4bits) | Flags(4bits), Byte 1 = Seq(8bits)
+    return bytes([(msg_type << 4) | (flags & 0x0F), seq & 0xFF])
+
+def encode_register(seq: int, type_code: int, num: int) -> bytes:
+    # Register (6 bytes) Header (2B) | Sensor (2B: 2b type + 14b id) | CRC-16 (2B)
+    body = header(REGISTER, 0, seq) + struct.pack("!H", pack_sensor(type_code, num))
+    return body + struct.pack("!H", compute_crc16(body))
+
+def encode_reg_ack(ack_for: int, type_code: int, num: int, token: int) -> bytes:
+    # RegACK Header (2B) | Sensor (2B) | Assigned Token (2B)
+    return header(REG_ACK, 0, ack_for) + struct.pack("!HH", pack_sensor(type_code, num), token)
+
+def encode_data(seq: int, token: int, type_code: int, readings: dict, custom=False, retx=False) -> bytes:
+    # DATA Header (2B) | Token (2B) | Bit-packed payload (4-6B) | CRC-16 (2B)
+    flags = (type_code << 2) | (FLAG_RETX if retx else 0) | (FLAG_CUSTOM if custom else 0)
+    body = header(DATA, flags, seq) + struct.pack("!H", token) + encode_payload(SENSOR_TYPES[type_code], readings)
+    return body + struct.pack("!H", compute_crc16(body))
+
+def encode_short(msg_type: int, seq: int, token: int, flags: int = 0) -> bytes:
+    # 4-byte builder for ACK, RETR_REQ, KEEPALIVE, KEEPALIVE_ACK and another
+    # Header (2B) | Token or reference (2B)
+    return header(msg_type, flags, seq) + struct.pack("!H", token)
+
+def encode_reject(reason: int, ack_for: int, ref: int) -> bytes:
+    # Reject(4 bytes ) Header with reason in flags (2B) | Reference: token or sensor (2B)
+    return encode_short(REJECT, ack_for, ref, flags=reason)
+
+def decode(data: bytes) -> dict:
+    # Decode binary datagram into a python dict
+    if len(data) < 4:
+        raise ValueError(f"Message too short ({len(data)} B)")
+    msg_type = data[0] >> 4
+    flags = data[0] & 0x0F
+    seq = data[1]
+    name = TYPE_NAMES.get(msg_type)
+    if name is None:
+        raise ValueError(f"Unknown message type {msg_type}")
+    msg = {"type": name}
+    # REGISTER (6 bytes)
+    if msg_type == REGISTER:
+        if len(data) != 6:
+            raise ValueError("REGISTER must be 6 bytes")
+        type_code, num = unpack_sensor(struct.unpack("!H", data[2:4])[0])
+        crc = struct.unpack("!H", data[4:6])[0]
+        msg.update({
+            "seq": seq,
+            "sensor_type": SENSOR_TYPES[type_code],
+            "sensor_id": make_sensor_id(type_code, num),
+            "crc": crc,
+            "crc_ok": compute_crc16(data[:4]) == crc,
+            "type_code": type_code,
+            "num": num,
+        })
+    # REG_ACK (6 bytes)
+    elif msg_type == REG_ACK:
+        if len(data) != 6:
+            raise ValueError("REG_ACK must be 6 bytes")
+        sensor_val, token = struct.unpack("!HH", data[2:6])
+        type_code, num = unpack_sensor(sensor_val)
+        msg.update({
+            "ack_for": seq,
+            "sensor_type": SENSOR_TYPES[type_code],
+            "sensor_id": make_sensor_id(type_code, num),
+            "token": token,
+            "type_code": type_code,
+            "num": num,
+        })
+    # DATA (10-12 bytes)
+    elif msg_type == DATA:
+        type_code = flags >> 2
+        sensor_type = SENSOR_TYPES[type_code]
+        expected = 4 + payload_length(sensor_type) + 2
+        if len(data) != expected:
+            msg.update({
+                "seq": seq,
+                "token": struct.unpack("!H", data[2:4])[0],
+                "sensor_type": sensor_type,
+                "crc_ok": False,
+                "length_error": True,
+            })
+            return msg
+        token = struct.unpack("!H", data[2:4])[0]
+        crc = struct.unpack("!H", data[-2:])[0]
+        msg.update({
+            "seq": seq,
+            "token": token,
+            "sensor_type": sensor_type,
+            "retx": bool(flags & FLAG_RETX),
+            "custom": bool(flags & FLAG_CUSTOM),
+        })
+        msg.update(decode_payload(sensor_type, data[4:-2]))
+        msg.update({
+            "crc": crc,
+            "crc_ok": compute_crc16(data[:-2]) == crc,
+            "type_code": type_code,
+        })
+    # Short 4-byte messages (ACK, RETRANSMIT_REQ, KEEPALIVE, KEEPALIVE_ACK, REJECT)
+    else:
+        if len(data) != 4:
+            raise ValueError(f"{name} must be 4 bytes")
+        ref = struct.unpack("!H", data[2:4])[0]
+        if msg_type == KEEPALIVE:
+            msg.update({"seq": seq, "token": ref})
+        elif msg_type == REJECT:
+            msg["reason"] = REASON_NAMES.get(flags, f"UNKNOWN({flags})")
+            msg["ack_for"] = seq
+            if flags == REASON_DUPLICATE_ID:
+                type_code, num = unpack_sensor(ref)
+                msg.update({
+                    "sensor_id": make_sensor_id(type_code, num),
+                    "type_code": type_code,
+                    "num": num,
+                })
+            else:
+                msg["token"] = ref
+        else:
+            # ACK, RETRANSMIT_REQ, KEEPALIVE_ACK
+            msg.update({"ack_for": seq, "token": ref})
+    return msg
+
+def readable(msg: dict, **extra) -> dict:
+    # Formats decoded message dictionary for JSON logs
+    hidden = ("crc_ok", "type_code", "num", "length_error")
+    out = {}
+    for k, v in msg.items():
+        if k in hidden:
+            continue
+        if k in ("token", "crc"):
+            v = f"0x{v:04x}"
+        if k in ("retx", "custom") and not v:
+            continue
+        out[k] = v
+        if k in ("seq", "ack_for") and extra:
+            out.update(extra)
+            extra = {}
+    out.update(extra)
+    return out
