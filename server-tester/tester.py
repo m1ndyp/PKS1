@@ -5,21 +5,40 @@ import os
 import random
 import threading
 import time
+import queue
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "helpful"))
 sys.path.append(os.path.join(os.path.dirname(__file__), "helpful"))
 
-from crc import compute_crc, verify_crc
+import protocol as p
 from logger import Logger
 
+SEND_INTERVAL = 10.0 # automatic DATA every 10 s (requirement P4)
+ACK_TIMEOUT = 3.0 # wait for ACK up to 3 s (requirement P11)
+MAX_ATTEMPTS = 3 # 1 initial + 2 retries (requirement P11)
+SESSION_TIMEOUT = 30.0 # sensor terminates session if server is silent for 30 s (requirement P9)
+
 class Sensor:
-    def __init__(self, sensor_type: str, sensor_id: str):
-        self.sensor_type = sensor_type
-        self.sensor_id = sensor_id
+    def __init__(self, type_code: int, num: int):
+        self.type_code = type_code
+        self.num = num
+        self.sensor_type = p.SENSOR_TYPES[type_code]
+        self.sensor_id = p.make_sensor_id(type_code, num)
+        self.source = f"TESTER:{self.sensor_type}:{self.sensor_id}"
         self.token = None
-        self.seq = 1
+        self.seq = 0
         self.is_sending = True
         self.corrupt_next = False
+        self.replies = queue.Queue()
+        self.send_lock = threading.Lock()
+        self.next_send = 0.0
+        self.last_contact = 0.0  
+
+
+    def next_seq(self) -> int:
+        # Sequence number is 8-bit (0..255)
+        self.seq = (self.seq + 1) & 0xFF
+        return self.seq
 
     def generate_data(self) -> dict:
         # the function is for the generation data in the sensors. All the data is randomed due to the task
@@ -52,326 +71,464 @@ class Sensor:
             }
         return {}
 
-    def build_data_packet(self, custom_readings=None) -> dict:
-        # If we wrote custom data for this packet we take it, in other way we just generate this data
-        readings = custom_readings if custom_readings else self.generate_data()
-
-        #Compute crc 
-        crc = compute_crc(readings)
-
-        # If we request the corruption
-        if self.corrupt_next:
-            # We change crc so the packet will not be 
-            crc = crc ^ 0xFFFFFFFF
-            self.corrupt_next = False
-
-        # Incrementing sequence. Important note: in our simulation 1 packet = 1 reading, in any possible way there will be a space for 1 reading(~170 bytes readings / 1472 bytes of possible data part)
-        self.seq += 1
-
-        packet = {
-            "type": "DATA",
-            "seq": self.seq,
-            "sensor_id": self.sensor_id,
-            "token": self.token,
-            **readings,# unpacking of all the weather readings directly into this dictionary. 67
-            "crc": crc
-        }
-
-        return packet
-    
 class Tester:
-    def __init__(self, server_ip: str, server_port: int):
-        self.server_ip = server_ip
-        self.server_port = server_port
+    def __init__(self, server_ip: str, server_port: int, logger: Logger):
         self.server_addr = (server_ip, server_port)
-        self.logger = Logger("tester.log", also_print = False)
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.running = True
+        self.logger = logger
+        self.sock = None
+        self.running = False
 
         # Dict of 4 sensors, where sensor id -> sensor OBJECT
-        self.sensors = {
-            "T-01": Sensor("ThermoNode", "T-01"),
-            "W-01": Sensor("WindSense", "W-01"),
-            "R-01": Sensor("RainDetect", "R-01"),
-            "A-01": Sensor("AirQuality", "A-01")
-        }
+        self.sensors = {}
+        for type_code in range(4):
+            self.add_sensor(type_code, 1)
 
-    def register(self, sensor_id: str):
-        # Building of a register packet
-        sensor = self.sensors.get(sensor_id)
-        if not sensor:
-            print(f"Unknown sensor: {sensor_id}")
+    # Dictionary of sensors (sensor_id -> Sensor object). Default: one sensor of each type
+        self.sensors = {}
+        for type_code in range(4):
+            self.add_sensor(type_code, 1)
+
+    def start(self, local_port: int) -> bool:
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            # 0 allows OS to pick any available port
+            self.sock.bind(("0.0.0.0", local_port))
+        except OSError as e:
+            self.logger.log("SYSTEM", "ERROR", "TESTER", f"Failed to bind local port {local_port} - {e}")
+            print(f"Error: Could not bind local port {local_port} ({e})")
+            self.sock.close()
+            return False
+        # On Windows, ignore ICMP Port Unreachable if server is offline (prevents WinError 10054)
+        if hasattr(socket, "SIO_UDP_CONNRESET"):
+            self.sock.ioctl(socket.SIO_UDP_CONNRESET, False)
+        self.sock.settimeout(0.5)
+        self.running = True
+        local = self.sock.getsockname()
+        self.logger.log("SYSTEM", "INFO", "TESTER", f"Tester started on {local[0]}:{local[1]}, server is {self.server_addr[0]}:{self.server_addr[1]}")
+        # Start background threads for receiving and periodic transmissions
+        threading.Thread(target=self.receive_loop, daemon=True).start()
+        threading.Thread(target=self.periodic_loop, daemon=True).start()
+        return True
+    
+    def stop(self):
+        self.running = False
+        self.logger.log("SYSTEM", "INFO", "TESTER", "Tester stopped")
+        time.sleep(0.6)
+        if self.sock:
+            self.sock.close()
+
+    def add_sensor(self, type_code: int, num: int):
+        sensor = Sensor(type_code, num)
+        if sensor.sensor_id in self.sensors:
+            return None
+        self.sensors[sensor.sensor_id] = sensor
+        return sensor
+    
+    def find_by_token(self, token: int):
+        # Look up sensor by its 16-bit token
+        for sensor in list(self.sensors.values()):
+            if sensor.token == token:
+                return sensor
+        return None
+    
+    def send(self, sensor: Sensor, data: bytes, text="Sent", level="INFO", log_msg=None):
+        # Centralized send method with robust exception handling and logging (requirement P14)
+        try:
+            self.sock.sendto(data, self.server_addr)
+        except OSError as e:
+            self.logger.log("SYSTEM", "ERROR", sensor.source, f"Failed to send: {e}")
+            return
+        if log_msg is None:
+            log_msg = p.readable(p.decode(data))
+        self.logger.log_message(sensor.source, text, log_msg, level)
+
+    def receive_loop(self):
+        # Dedicated thread that exclusively reads from the socket
+        while self.running:
+            try:
+                data, addr = self.sock.recvfrom(1024)
+            except socket.timeout:
+                continue
+            except OSError as e:
+                if self.running:
+                    self.logger.log("SYSTEM", "ERROR", "TESTER", f"Error while receiving data: {e}")
+                    time.sleep(0.5)
+                continue
+            if addr != self.server_addr:
+                self.logger.log("SYSTEM", "WARNING", "TESTER", f"Message from unknown address {addr[0]}:{addr[1]} ignored")
+                continue
+            try:
+                msg = p.decode(data)
+            except ValueError as e:
+                self.logger.log("SYSTEM", "WARNING", "TESTER", f"Malformed message from server: {e} raw={data.hex()}")
+                continue
+            # Route incoming packet to the correct sensor
+            if msg["type"] == "REG_ACK" or (msg["type"] == "REJECT" and "sensor_id" in msg):
+                sensor = self.sensors.get(msg["sensor_id"])
+            else:
+                sensor = self.find_by_token(msg["token"])
+            if sensor is None:
+                # E.g. KEEPALIVE for an already closed session
+                self.logger.log_message("TESTER", "Received (no active session, ignored)", p.readable(msg), "NOTICE")
+                continue
+            sensor.last_contact = time.monotonic()
+            level = "WARNING" if msg["type"] in ("RETRANSMIT_REQ", "REJECT") else "INFO"
+            self.logger.log_message(sensor.source, "Received", p.readable(msg), level)
+            # Auto-respond to server KEEPALIVE even if data transmission is paused
+            if msg["type"] == "KEEPALIVE":
+                reply = p.encode_short(p.KEEPALIVE_ACK, msg["seq"], sensor.token)
+                self.send(sensor, reply)
+            else:
+                # Put ACK, RETRANSMIT_REQ or REJECT into sensor's private queue
+                sensor.replies.put(msg)
+
+    def wait_reply(self, sensor: Sensor, match, timeout=ACK_TIMEOUT):
+        # Waits up to timeout seconds for a reply matching predicate
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                msg = sensor.replies.get(timeout=remaining)
+            except queue.Empty:
+                return None
+            if match(msg):
+                return msg
+    @staticmethod
+    def clear_replies(sensor: Sensor):
+        # Flush any stale replies
+        while not sensor.replies.empty():
+            sensor.replies.get_nowait()
+
+    def register(self, sensor: Sensor) -> bool:
+        with sensor.send_lock:
+            if sensor.token is not None:
+                self.logger.log("SYSTEM", "INFO", sensor.source, f"Registering again, old token 0x{sensor.token:04x} will be replaced")
+                sensor.token = None
+            seq = sensor.next_seq()
+            packet = p.encode_register(seq, sensor.type_code, sensor.num)
+            self.clear_replies(sensor)
+            for attempt in range(1, MAX_ATTEMPTS + 1):
+                text = "Sent" if attempt == 1 else f"Retransmitted (attempt {attempt}/{MAX_ATTEMPTS})"
+                self.send(sensor, packet, text, "INFO" if attempt == 1 else "WARNING")
+                reply = self.wait_reply(sensor, lambda m: m["type"] in ("REG_ACK", "REJECT") and m["ack_for"] == seq)
+                if reply is None:
+                    self.logger.log("SYSTEM", "WARNING", sensor.source, f"No REG_ACK within {ACK_TIMEOUT:.0f} s (attempt {attempt}/{MAX_ATTEMPTS})")
+                    continue
+                if reply["type"] == "REJECT":
+                    self.logger.log("SYSTEM", "ERROR", sensor.source, f"Registration rejected: {reply['reason']}")
+                    print(f"[{sensor.sensor_id}] Registration rejected by server ({reply['reason']})")
+                    return False
+                now = time.monotonic()
+                sensor.token = reply["token"]
+                sensor.last_contact = now
+                # Requirement P4: after registration, data sending is ON, first DATA after 10 s
+                sensor.is_sending = True
+                sensor.next_send = now + SEND_INTERVAL
+                self.logger.log("SYSTEM", "INFO", sensor.source, f"Successfully registered, token: 0x{sensor.token:04x}")
+                print(f"[{sensor.sensor_id}] Registered with token 0x{sensor.token:04x}")
+                return True
+            self.logger.log("SYSTEM", "ERROR", sensor.source, f"Registration failed, no answer from server after {MAX_ATTEMPTS} attempts")
+            print(f"[{sensor.sensor_id}] Registration failed, server is not answering")
             return False
         
-        register_msg = {
-            "type": "REGISTER",
-            "seq": 1,
-            "sensor_type": sensor.sensor_type,
-            "sensor_id": sensor.sensor_id
-        }
+    def register_all(self):
+        # Registers all configured sensors (demonstrates UAT 1)
+        for sensor in list(self.sensors.values()):
+            self.register(sensor)
 
-        #Send builded message to the server
-        self.sock.sendto(json.dumps(register_msg).encode("utf-8"), self.server_addr)
-        self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", register_msg)
-        # Waiting for ACK from the server 
-        try:
-            data, addr = self.sock.recvfrom(4096)
-            reply = json.loads(data.decode("utf-8"))
-            self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", reply)
-            if reply.get("type") == "ACK":
-                sensor.token = reply.get("token")
-                self.logger.log("SYSTEM", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Successfully registered, token: {sensor.token}")
-                print(f"\n Success, registered with token:{sensor.token}")
-        except Exception as e:
-            self.logger.log("SYSTEM", "ERROR", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Error waiting for ACK: {e}")
-
-    def send_data_packet(self, sensor_id: str, custom_readings=None):
-        sensor = self.sensors.get(sensor_id)
-        if not sensor:
-            print(f"Unknown sensor: {sensor_id}")
+    def end_session(self, sensor: Sensor, reason: str):
+        # Drops sensor token -> stops sending DATA and answering KEEPALIVE (UAT 4)
+        if sensor.token is None:
             return
-        if not sensor.token:
-            print(f"Sensor {sensor_id} is not registered yet, please, register it first")
-            return
+        self.logger.log("SYSTEM", "WARNING", sensor.source, f"Session ended ({reason}), token 0x{sensor.token:04x} dropped")
+        print(f"\n[{sensor.sensor_id}] Session ended: {reason}")
+        sensor.token = None
 
-        # Build packet
-        packet = sensor.build_data_packet(custom_readings)
-
-        #Stop and wait loop, 1 original + 2 retries
-        max_attempts = 3
-        self.sock.settimeout(3.0)
-
-        for attempt in range(1, max_attempts + 1):
-            #Send by using UDP
-            self.sock.sendto(json.dumps(packet).encode("utf-8"), self.server_addr)
-            if attempt == 1:
-                self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", packet)
-            else:
-                self.logger.log("MESSAGE", "WARNING", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Retransmitting seq {packet['seq']} (attempt){attempt}/{max_attempts}")
-
-            # Wait for acknowledgment or RETRANSMIT_REQ
-            try:
-                data, i = self.sock.recvfrom(4096)
-                reply = json.loads(data.decode("utf-8"))
-                self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{sensor_id}", reply)
-                if reply.get("type") == "ACK" and reply.get('ack_for') == packet['seq']:
-                    if custom_readings is not None:
-                        print(f"! {sensor_id} Data ACK confirmed for seq: {packet['seq']}")
-                    #Success, so we don't need to continue working with this packet
-                    return
-                elif reply.get("type") == "RETRANSMIT_REQ" and reply.get('ack_for') == packet['seq']:
-                    print(f"! {sensor_id} Server requested retransmission (bad CRC)")
-                    # here is the thing, we have a ready calculated crc in our packet, but we can't calculate new crc using the packet with the ready crc
-                    clean_readings = {k: v for k, v in packet.items() if k not in ("type", "sensor_id", "token", "seq", "crc")}
-                    packet['crc'] = compute_crc(clean_readings)
-                    # DON'T return something, because we have to continue working with this packet
-            except socket.timeout:
-                print(f"No ACK received within 3 s for seq {packet['seq']} (attempt {attempt}/{max_attempts})")
-        #If loop finishes without returning, all of 3 attempts failed
-        self.logger.log("SYSTEM", "WARNING", f"TESTER:{sensor.sensor_type}:{sensor_id}", f"Packet seq {packet['seq']} discarded after {max_attempts}")
-        print(f"{sensor_id} Packet seq {packet['seq']} DISCARDED(no ack for 3 attempts)")
+    def send_data_packet(self, sensor: Sensor, custom_readings=None) -> bool:
+        with sensor.send_lock:
+            if sensor.token is None:
+                return False
+            # Use custom values if entered in menu (UAT 2), otherwise generate random data
+            readings = custom_readings if custom_readings else sensor.generate_data()
+            custom = custom_readings is not None
+            seq = sensor.next_seq()
+            token = sensor.token
+            self.clear_replies(sensor)
+            clean = p.encode_data(seq, token, sensor.type_code, readings, custom=custom)
+            packet = clean
+            # UAT 3: If error injection was requested, flip one random bit in the payload
+            # Bit-flip simulates real network corruption; CRC-16 is mathematically guaranteed to detect it
+            if sensor.corrupt_next:
+                sensor.corrupt_next = False
+                broken = bytearray(clean)
+                bit = random.randrange(4 * 8, (len(broken) - 2) * 8)
+                broken[bit // 8] ^= 0x80 >> (bit % 8)
+                packet = bytes(broken)
+                self.logger.log("SYSTEM", "WARNING", sensor.source, f"Error injected into DATA seq {seq} (bit {bit} flipped)")
+            # Stop-and-Wait ARQ loop: 1 original transmission + up to 2 retransmissions (P11)
+            for attempt in range(1, MAX_ATTEMPTS + 1):
+                if sensor.token != token:
+                    # Session was ended while we were waiting
+                    return False
+                if attempt == 1:
+                    log_msg = p.readable(p.decode(clean), sensor_id=sensor.sensor_id)
+                    if packet is not clean:
+                        log_msg["corrupted"] = packet.hex()
+                    self.send(sensor, packet, "Sent", log_msg=log_msg)
+                else:
+                    # Retransmissions are always uncorrupted and carry FLAG_RETX
+                    packet = p.encode_data(seq, token, sensor.type_code, readings, custom=custom, retx=True)
+                    self.send(sensor, packet, f"Retransmitted (attempt {attempt}/{MAX_ATTEMPTS})", "WARNING",
+                            p.readable(p.decode(packet), sensor_id=sensor.sensor_id))
+                # Wait for ACK, RETRANSMIT_REQ, or REJECT
+                reply = self.wait_reply(sensor, lambda m: m["ack_for"] == seq and m["type"] in ("ACK", "RETRANSMIT_REQ", "REJECT"))
+                if reply is None:
+                    self.logger.log("SYSTEM", "WARNING", sensor.source, f"No ACK received within {ACK_TIMEOUT:.0f} s for seq {seq} (attempt {attempt}/{MAX_ATTEMPTS})")
+                    continue
+                if reply["type"] == "ACK":
+                    if custom:
+                        print(f"[{sensor.sensor_id}] Custom data ACK confirmed for seq {seq}")
+                    return True
+                if reply["type"] == "RETRANSMIT_REQ":
+                    self.logger.log("SYSTEM", "WARNING", sensor.source, f"Server requested retransmission of seq {seq} (integrity check failed)")
+                    # Retransmit immediately without waiting for timeout
+                    continue
+                if reply["type"] == "REJECT":
+                    self.end_session(sensor, f"server rejected DATA: {reply['reason']}, register again")
+                    return False
+            # If loop finishes without success, packet is discarded (P11)
+            self.logger.log("SYSTEM", "WARNING", sensor.source, f"Packet seq {seq} discarded after {MAX_ATTEMPTS} attempts without ACK")
+            print(f"\n[{sensor.sensor_id}] Packet seq {seq} DISCARDED (no ACK for {MAX_ATTEMPTS} attempts)")
+            return False
 
     def periodic_loop(self):
-        # Loop that works until program is running, the task is to send data every 10 seconds
-        second_counter = 0
+        # Background thread running every 100 ms:
+        # 1. Terminates session if server is silent for > 30 s (requirement P9)
+        # 2. Spawns a thread to send DATA when next_send interval arrives (requirement P4)
+        # Each sensor sends in its own thread so retries on one sensor don't stall others (UAT 2)
         while self.running:
-            # Defines periodic 10 seconds
-            # CHANGING: time.sleep(10) is changed on check_and_reply_keepalive
-            time.sleep(1)
-            self.check_and_reply_keepalive()
-            if not self.running:
-                break
-            second_counter += 1
-            
-            if second_counter >= 10:
-                second_counter = 0
-                for sensor_id, sensor in list(self.sensors.items()):
-                    # Send data packet only if the sensor has it's own token(so it's registered on the server) and if the option is_sending is turned on
-                    if sensor.token and sensor.is_sending:
-                        self.send_data_packet(sensor_id)
-        # Method is logic for thread, not the thread itself
+            time.sleep(0.1)
+            now = time.monotonic()
+            for sensor in list(self.sensors.values()):
+                if sensor.token is None:
+                    continue
+                if now - sensor.last_contact > SESSION_TIMEOUT:
+                    self.end_session(sensor, f"no message from server for {SESSION_TIMEOUT:.0f} s")
+                    continue
+                if sensor.is_sending and now >= sensor.next_send:
+                    sensor.next_send += SEND_INTERVAL
+                    if sensor.next_send < now:
+                        sensor.next_send = now + SEND_INTERVAL
+                    threading.Thread(target=self.send_data_packet, args=(sensor,), daemon=True).start()
 
-    def check_and_reply_keepalive(self):
-        "Checks if a KEEPALIVE packet arrived and replies with KEEPALIVE_ACK"
-        "We implement it in isolated method, because I want to use the time we are waiting between 10 seconds of sending packets"
-        try: 
-            # Crucial: 0.1s timeout prevents recvfrom from blocking this background thread forever 
-            # when no message is waiting. Without this, the 10-second timer would freeze completely 
-            self.sock.settimeout(0.1)
-            data, i = self.sock.recvfrom(4096)
-            msg = json.loads(data.decode("utf-8"))
-            if msg.get("type") == "KEEPALIVE":
-                s_id = msg.get("sensor_id")
-                tok = msg.get("token")
-                sensor = self.sensors.get(s_id)
-                # Reply that we are alive
-                if sensor and sensor.token == tok:
-                    reply = {
-                        "type": "KEEPALIVE_ACK",
-                        "sensor_id": s_id,
-                        "token": tok
-                    }
-                    self.sock.sendto(json.dumps(reply).encode("utf-8"), self.server_addr)
-                    self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor.sensor_type}:{s_id}", reply)
-                    print(f"[{s_id}] Responded to KEEPALIVE")
-        except(socket.timeout, OSError):
-            pass
-
-    def start_background_loop(self):
-        # This function start the periodic_loop on the daemon(background) thread
-        # Daemon is used for when the program closed, this thread also stops with the program
-        thread = threading.Thread(target=self.periodic_loop, daemon=True)
-        thread.start()
-
-    def register_all(self):
-        # Registers all the sensors (UAT1)
-        for sensor_id in self.sensors:
-            self.register(sensor_id)
-
-    def toggle_sensor_sending(self, sensor_id: str):
-        # Method for pause and resume data sending (UAT4)
-        sensor = self.sensors.get(sensor_id)
-        #Basic check if the sensor exists
-        if not sensor:
-            print(f"Unknown sensor {sensor_id}")
-            return
-        # We are not hardcoding there, so it can be change in both ways, either turning on sending the data or turning off
-        sensor.is_sending = not sensor.is_sending
+    def toggle_sensor_sending(self, sensor: Sensor, state=None):
+        # Pause or resume automatic data sending for a sensor (UAT 4)
+        sensor.is_sending = (not sensor.is_sending) if state is None else state
+        if sensor.is_sending:
+            # Send immediately upon resume, then resume 10s schedule
+            sensor.next_send = time.monotonic()
         status = "ENABLED" if sensor.is_sending else "PAUSED"
-        self.logger.log("SYSTEM", "INFO", f"TESTER:{sensor.sensor_type}:{sensor.sensor_id}", f"Data sending {status}")
-        print(f"[{sensor_id}] Data sending is now {status}!")
-
-    def inject_error(self, sensor_id: str):
-        "Tells a sensor to corrupt next packet (UAT3)"
-        sensor = self.sensors.get(sensor_id)
-        #Basic check if the sensor exists
-        if not sensor:
-            print(f"Unknown sensor: {sensor_id}")
-            return
-        sensor.corrupt_next = True
-        print(f"[{sensor_id}] Will corrupt the CRC of the next packet")
+        self.logger.log("SYSTEM", "INFO", sensor.source, f"Data sending {status}")
+        print(f"[{sensor.sensor_id}] Data sending is now {status}")
 
     def toggle_all_sending(self):
-        #QA method
-        #Toggles data sending on/off for ALL sensors at once 
-        # Check current state of first sensor to decide whether we are turning all ON or OFF
+        # Toggle sending state for all configured sensors
         first_sensor = next(iter(self.sensors.values()))
         new_state = not first_sensor.is_sending
+        for sensor in self.sensors.values():
+            self.toggle_sensor_sending(sensor, new_state)
 
-        for s_id, sensor in self.sensors.items():
-            sensor.is_sending = new_state
-            status = "ENABLED" if sensor.is_sending else "PAUSED"
-            self.logger.log("SYSTEM", "INFO", f"TESTER:{sensor.sensor_type}:{s_id}", f"Data sending {status}")
+    def inject_error(self, sensor: Sensor):
+        # Arm sensor to corrupt payload on next DATA transmission (UAT 3)
+        sensor.corrupt_next = True
+        self.logger.log("SYSTEM", "INFO", sensor.source, "Next DATA message will be corrupted")
+        print(f"[{sensor.sensor_id}] Will corrupt the next DATA message")
 
-        status = "ENABLED" if new_state else "PAUSED"
-        print(f"\n--> All sensors data sending is now {status}!\n")
-
+    def show_sensors(self):
+        # Display current status table of all sensors
+        now = time.monotonic()
+        print(f"\n{'SENSOR':<20}{'TOKEN':<9}{'SENDING':<10}{'SEQ':<5}SERVER SILENT")
+        for s in self.sensors.values():
+            token = f"0x{s.token:04x}" if s.token is not None else "-"
+            sending = ("ON" if s.is_sending else "PAUSED") if s.token is not None else "-"
+            silent = f"{now - s.last_contact:.1f}s" if s.token is not None else "-"
+            print(f"{s.sensor_type + ':' + s.sensor_id:<20}{token:<9}{sending:<10}{s.seq:<5}{silent}")
         
-def main():
+def ask_ip(prompt: str, default: str) -> str:
     while True:
-        ip = input("Enter server IP to connect to [127.0.0.1]: ").strip()
-        if not ip:
-            ip = "127.0.0.1"
+        ip = input(f"{prompt} [{default}]: ").strip() or default
         try:
             socket.inet_aton(ip)
-            break
+            if len(ip.split(".")) == 4:
+                return ip
         except OSError:
-            print("Invalid IP address format")
+            pass
+        print("Invalid IP address format, try again")
 
+
+def ask_port(prompt: str, default: int, min_port=1) -> int:
     while True:
-        port_str = input("Enter server port [9000]: ").strip()
+        port_str = input(f"{prompt} [{default}]: ").strip()
         if not port_str:
-            port = 9000
-            break
+            return default
         try:
             port = int(port_str)
-            if 1 <= port <= 65535:
-                break
-            else:
-                print("Port is out of range")
+            if min_port <= port <= 65535:
+                return port
+            print("Port is out of range")
         except ValueError:
             print("Port must be a whole number")
 
-    def get_valid_input(prompt: str, min_val: float, max_val: float, is_int: bool=False):
-        #Method for validating input, check if it's float or int and compare with max and min values
-        while True:
-            val_str = input(prompt).strip()
-            try:
-                if is_int:
-                    val = int(val_str)
-                else:
-                    val = float(val_str)
 
-                if min_val <= val <= max_val:
-                    return val
-                else:
-                    print(f"Value must be between {min_val} and {max_val}")
-            except ValueError:
-                expected_type = "a whole number" if is_int else "a number"
-                print(f"Invalid input: must be {expected_type}. Try again.")
-
-    tester = Tester(ip, port)
-
-    tester.start_background_loop()
-
+def get_valid_input(prompt: str, min_val: float, max_val: float, scale: int):
+    # Validates input range and maximum allowed decimal places according to protocol scale
+    is_int = scale == 1
+    decimals = len(str(scale)) - 1
     while True:
-        print("\n ---- FIITMeteo Tester Menu ----")
-        print("1. Register all 4 sensors (UAT 1)")
-        print("2. Send custom data for a sensor (UAT 2)")
-        print("3. Inject CRC error into next packet (UAT 3)")
-        print("4. Toggle automatic sending on/off (UAT 4)")
-        print("5. Exit")
-        choice = input("Select an option (1-5): ").strip()
-
-        if choice == "1":
-            tester.register_all()
-
-        elif choice == "2":
-            s_id = input("Enter sensor ID (T-01, W-01, R-01, A-01): ").strip()
-            sensor = tester.sensors.get(s_id)
-            # Validation if this sensor is registered and exists
-            if not sensor or not sensor.token:
-                print("Sensor not found or not registered yet")
-                # Return the user back to the menu
-                continue
-            custom = {}
-            if sensor.sensor_type == "ThermoNode":
-                custom["temperature"] = get_valid_input("Enter temperature (-50.0-60.0): ", -50.0, 60.0)
-                custom["humidity"] = get_valid_input("Enter humidity (0.0-100.0): ", 0.0, 100.0)
-                custom["dew_point"] = get_valid_input("Enter dew point (-50.0-60.0): ", -50.0, 60.0)
-                custom["pressure"] = get_valid_input("Enter pressure (800.00-1100.00): ", 800.0, 1100.0)
-            elif sensor.sensor_type == "WindSense":
-                custom["wind_speed"] = get_valid_input("Enter wind speed (0.0-50.0): ", 0.0, 50.0)
-                custom["wind_gust"] = get_valid_input("Enter wind gust (0.0-70.0): ", 0.0, 70.0)
-                custom["wind_direction"] = get_valid_input("Enter wind direction (0-359): ", 0, 359, is_int=True)
-                custom["turbulence"] = get_valid_input("Enter turbulence (0.0-1.0): ", 0.0, 1.0)
-            elif sensor.sensor_type == "RainDetect":
-                custom["rainfall"] = get_valid_input("Enter rainfall (0.0-500.0): ", 0.0, 500.0)
-                custom["soil_moisture"] = get_valid_input("Enter soil moisture (0.0-100.0): ", 0.0, 100.0)
-                custom["flood_risk"] = get_valid_input("Enter flood risk (0-none, 1-low, 2-med, 3-high): ", 0, 3, is_int=True)
-                custom["rain_duration"] = get_valid_input("Enter rain duration in min (0-60): ", 0, 60, is_int=True)
-            elif sensor.sensor_type == "AirQuality":
-                custom["co2"] = get_valid_input("Enter CO2 in ppm (300-5000): ", 300, 5000, is_int=True)
-                custom["ozone"] = get_valid_input("Enter ozone (0.0-500.0): ", 0.0, 500.0)
-                custom["air_quality_index"] = get_valid_input("Enter AQI (0-500): ", 0, 500, is_int=True)
-
-            tester.send_data_packet(s_id, custom_readings=custom)
-
-        elif choice == "3":
-            s_id = input("Enter sensor ID to corrupt (T-01, W-01, R-01, A-01): ").strip()
-            tester.inject_error(s_id)
-
-        elif choice == "4":
-            s_id = input("Enter sensor ID to toggle (T-01, W-01, R-01, A-01) or write all to manipulate with each one: ").strip()
-            if not s_id or s_id.lower() == "all":
-                tester.toggle_all_sending()
+        val_str = input(prompt).strip().replace(",", ".")
+        try:
+            if is_int:
+                val = int(val_str)
             else:
-                tester.toggle_sensor_sending(s_id)
+                val = float(val_str)
+                if "." in val_str and len(val_str.split(".")[1]) > decimals:
+                    print(f"Max {decimals} decimal place(s) allowed")
+                    continue
+                val = round(val, decimals)
 
-        elif choice == "5":
-            print("Exiting tester...")
-            tester.running = False
-            break
+            if min_val <= val <= max_val:
+                return val
+            else:
+                print(f"Value must be between {min_val} and {max_val}")
+        except ValueError:
+            expected_type = "a whole number" if is_int else "a number"
+            print(f"Invalid input: must be {expected_type}. Try again.")
+
+
+def choose_sensor(tester: Tester, prompt="Enter sensor ID"):
+    ids = ", ".join(tester.sensors)
+    s_id = input(f"{prompt} ({ids}): ").strip()
+    try:
+        sensor = tester.sensors.get(p.make_sensor_id(*p.parse_sensor_id(s_id)))
+    except ValueError as e:
+        print(e)
+        return None
+    if not sensor:
+        print("Sensor not found")
+    return sensor
+
+
+HINTS = {"flood_risk": " (0-none, 1-low, 2-medium, 3-high)", "rain_duration": " in min", "co2": " in ppm"}
+
+
+def main():
+    console = input("Print logs also to console? (y/N): ").strip().lower() == "y"
+    logger = Logger("tester.log", console)
+
+    server_ip = ask_ip("Enter server IP to connect to", "127.0.0.1")
+    server_port = ask_port("Enter server port", 9000)
+    tester = Tester(server_ip, server_port, logger)
+
+    while not tester.start(ask_port("Enter local port of the tester (0 = any free)", 0, min_port=0)):
+        print("Try another port")
+
+    try:
+        while True:
+            print("\n ---- FIITMeteo Tester Menu ----")
+            print("1. Register all sensors (UAT 1)")
+            print("2. Register one sensor")
+            print("3. Add new sensor")
+            print("4. Send custom data for a sensor (UAT 2)")
+            print("5. Inject error into next DATA message (UAT 3)")
+            print("6. Toggle automatic sending on/off (UAT 4)")
+            print("7. End local session of a sensor (UAT 4)")
+            print("8. Show sensors")
+            print("9. Toggle console logging")
+            print("0. Exit")
+            choice = input("Select an option (0-9): ").strip()
+
+            if choice == "1":
+                tester.register_all()
+
+            elif choice == "2":
+                sensor = choose_sensor(tester)
+                if sensor:
+                    tester.register(sensor)
+
+            elif choice == "3":
+                for i, name in enumerate(p.SENSOR_TYPES, start=1):
+                    print(f"  {i}. {name}")
+                t = input("Select type (1-4): ").strip()
+                if t not in ("1", "2", "3", "4"):
+                    print("Invalid type")
+                    continue
+                num_str = input(f"Enter sensor number (0-{p.MAX_SENSOR_NUM}): ").strip()
+                if not num_str.isdigit() or int(num_str) > p.MAX_SENSOR_NUM:
+                    print("Invalid number")
+                    continue
+                sensor = tester.add_sensor(int(t) - 1, int(num_str))
+                if sensor:
+                    print(f"Sensor {sensor.sensor_id} added, register it with option 2")
+                else:
+                    print("Sensor with this ID already exists")
+
+            elif choice == "4":
+                sensor = choose_sensor(tester)
+                if not sensor:
+                    continue
+                if sensor.token is None:
+                    print("Sensor is not registered yet")
+                    continue
+                custom = {}
+                for name, f_min, f_max, scale in p.SENSOR_FIELDS[sensor.sensor_type]:
+                    custom[name] = get_valid_input(f"Enter {name}{HINTS.get(name, '')} ({f_min}-{f_max}): ", f_min, f_max, scale)
+                tester.send_data_packet(sensor, custom_readings=custom)
+
+            elif choice == "5":
+                sensor = choose_sensor(tester, "Enter sensor ID to corrupt")
+                if sensor:
+                    tester.inject_error(sensor)
+
+            elif choice == "6":
+                s_id = input(f"Enter sensor ID to toggle ({', '.join(tester.sensors)}) or 'all': ").strip()
+                if not s_id or s_id.lower() == "all":
+                    tester.toggle_all_sending()
+                else:
+                    try:
+                        sensor = tester.sensors.get(p.make_sensor_id(*p.parse_sensor_id(s_id)))
+                    except ValueError as e:
+                        print(e)
+                        continue
+                    if sensor:
+                        tester.toggle_sensor_sending(sensor)
+                    else:
+                        print("Sensor not found")
+
+            elif choice == "7":
+                sensor = choose_sensor(tester, "Enter sensor ID to disconnect")
+                if sensor:
+                    if sensor.token is None:
+                        print("Sensor has no active session")
+                    else:
+                        tester.end_session(sensor, "ended by user")
+
+            elif choice == "8":
+                tester.show_sensors()
+
+            elif choice == "9":
+                state = logger.toggle_console()
+                print(f"Console logging is now {'ON' if state else 'OFF'}")
+
+            elif choice == "0":
+                print("Exiting tester...")
+                break
+    except (KeyboardInterrupt, EOFError):
+        print("\nExiting tester...")
+    finally:
+        tester.stop()
+
 
 if __name__ == "__main__":
     main()

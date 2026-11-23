@@ -21,7 +21,7 @@ class Server:
     def __init__(self, ip:str, port: int, logger: Logger):
         self.ip = ip
         self.port = port
-        self.logger = Logger
+        self.logger = logger
         self.running = True
 
         # For optimizing we only send 16bit token, because 
@@ -53,6 +53,28 @@ class Server:
         threading.Thread(target=self.listen, daemon=True).start()
         threading.Thread(target=self.watchdog_loop, daemon=True).start()
         return True
+
+    def stop(self):
+        self.running = False
+        self.logger.log("SYSTEM", "INFO", "SERVER", "Server stopped")
+        time.sleep(0.6)
+        if self.sock:
+            self.sock.close()
+
+    def send(self, data: bytes, addr: tuple, log_msg: dict, level="INFO"):
+        # Centralized sender so every outgoing packet is logged uniformly
+        try:
+            self.sock.sendto(data, addr)
+            self.logger.log_message("SERVER", "Sent", log_msg, level)
+        except OSError as e:
+            self.logger.log("SYSTEM", "ERROR", "SERVER", f"Failed to send to {addr}: {e}")
+
+    def new_token(self) -> int:
+        # Generate 16-bit random token (1..0xFFFF) that is not currently in use
+        while True:
+            token = random.randint(1, 0xFFFF)
+            if token not in self.sessions:
+                return token
 
     def listen(self):
         while self.running:
@@ -232,41 +254,40 @@ class Server:
             self.logger.log("SYSTEM", "WARNING", "SERVER", f"KEEPALIVE_ACK with unknown token 0x{msg['token']:04x} from {addr[0]}:{addr[1]}, ignored")
 
     def watchdog_loop(self):
-        # Background thread runs every second,
-        # At 15s without data: logs SENSOR IDLEm sends KEEPALIVE every 5s
-        # After 3 unanswered KEEPALIVE pings (30s in total) logs, that SENSOR DISCONNECTED, invalidates token
-        # Method is logic for thread, not the thread itself.
+        # Background thread runs every 100 ms (0.1s gives precise timing for 30s)
+        # At 15s without data: logs SENSOR IDLE, sends KEEPALIVE immediately and every 5s
+        # After 3 unanswered KEEPALIVE pings (30s total) -> SENSOR DISCONNECTED, revokes token
         while self.running:
             time.sleep(0.1)
             now = time.monotonic()
+            to_send = []
 
-            for sensor_id, info in list(self.sensors.items()):
-                # Define idle_time
-                idle_time = now - info["last_seen"]
-                to_send = []
+            with self.lock:
+                for token, info in list(self.sessions.items()):
+                    if now - info["last_seen"] < IDLE_TIMEOUT:
+                        continue
 
-                with self.lock:
-                    for token, info in list(self.sessions.items()):
-                        if now - info["last_seen"] < IDLE_TIMEOUT:
+                    if not info["is_idle"]:
+                        info["is_idle"] = True
+                        info["next_keepalive"] = now
+                        self.logger.log("SYSTEM", "INFO", "SERVER", f"SENSOR IDLE: {info['type']}:{info['sensor_id']}")
+
+                    if now >= info["next_keepalive"]:
+                        if info["missed"] >= MAX_MISSED_KEEPALIVE:
+                            self.logger.log("SYSTEM", "WARNING", "SERVER", f"SENSOR DISCONNECTED: {info['type']}:{info['sensor_id']} (token 0x{token:04x} invalidated)")
+                            del self.sessions[token]
+                            del self.by_sensor[(info["type_code"], info["num"])]
+                            print(f"\n[SERVER] Sensor {info['sensor_id']} DISCONNECTED, token revoked")
                             continue
-                        if not info["is_idle"]:
-                            info["is_idle"] = True
-                            info["next_keepalive"] = now
-                            self.logger.log("SYSTEM", "INFO", "SERVER", f"SENSOR IDLE: {info['type']}:{info['sensor_id']}")
-                        if now >= info["next_keepalive"]:
-                            if info["missed"] >= MAX_MISSED_KEEPALIVE:
-                                self.logger.log("SYSTEM", "WARNING", "SERVER", f"SENSOR DISCONNECTED: {info['type']}:{info['sensor_id']} (token 0x{token:04x} invalidated)")
-                                del self.sessions[token]
-                                del self.by_sensor[(info["type_code"], info["num"])]
-                                print(f"\n[SERVER] Sensor {info['sensor_id']} DISCONNECTED, token revoked")
-                                continue
-                            info["missed"] += 1
-                            info["next_keepalive"] += KEEPALIVE_INTERVAL
-                            info["ka_seq"] = (info["ka_seq"] + 1) & 0xFF
-                            to_send.append((p.encode_short(p.KEEPALIVE, info["ka_seq"], token), info["addr"], info["sensor_id"]))
-                # Send KEEPALIVE messages outside of the lock to prevent blocking
-                for data, addr, sensor_id in to_send:
-                    self.send(data, addr, p.readable(p.decode(data), sensor_id=sensor_id))
+
+                        info["missed"] += 1
+                        info["next_keepalive"] += KEEPALIVE_INTERVAL
+                        info["ka_seq"] = (info["ka_seq"] + 1) & 0xFF
+                        to_send.append((p.encode_short(p.KEEPALIVE, info["ka_seq"], token), info["addr"], info["sensor_id"]))
+
+            # Send KEEPALIVE messages outside of the lock to prevent blocking
+            for data, addr, sensor_id in to_send:
+                self.send(data, addr, p.readable(p.decode(data), sensor_id=sensor_id))
 
     def start_watchdog(self):
         thread = threading.Thread(target=self.watchdog_loop, daemon=True)
@@ -306,7 +327,7 @@ def ask_ip(prompt: str, default: str) -> str:
         except OSError:
             pass
         print("Invalid IP address format, try again")
-        
+
 def ask_port(prompt: str, default: int) -> int:
     while True:
         port_str = input(f"{prompt} [{default}]: ").strip()
