@@ -1,4 +1,5 @@
 import socket
+import random
 import json
 import sys
 import os
@@ -9,157 +10,97 @@ import threading
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "helpful"))
 sys.path.append(os.path.join(os.path.dirname(__file__), "helpful"))
 
-from crc import verify_crc
+import protocol as p
 from logger import Logger
 
+IDLE_TIMEOUT = 15.0
+KEEPALIVE_INTERVAL = 5.0
+MAX_MISSED_KEEPALIVE = 3
+
 class Server:
-    def __init__(self, ip:str, port: int):
+    def __init__(self, ip:str, port: int, logger: Logger):
         self.ip = ip
         self.port = port
-        self.logger = Logger("server.log", False)
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sensors = {}
+        self.logger = Logger
         self.running = True
+
+        # For optimizing we only send 16bit token, because 
+        # sensorID costs bits
+        self.sessions = {}
+        # first letter will be representing sensor type, second
+        # sensor unique id 
+        self.by_sensor = {}
+        self.lock = threading.Lock()
 
         # drop the next X ACKs for UAT 5
         self.drop_ack_count = 0
         self.drop_ack_sensor = None
 
     def start(self):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             self.sock.bind((self.ip, self.port))
         except OSError as e:
             self.logger.log("SYSTEM", "ERROR", "SERVER", f"Failed to bind {self.ip}:{self.port} - {e}")
-            print(f"Error: Could not bind to port {self.port}, exiting")
-            return
+            print(f"Error: Could not bind to {self.ip}:{self.port} ({e})")
+            self.sock.close()
+            return False
+        
+        self.sock.settimeout(0.5)
+        self.running = True
         self.logger.log("SYSTEM", "INFO", "SERVER", f"Server listening on {self.ip}:{self.port}")
-        self.start_watchdog()
-        self.listen()
+
+        threading.Thread(target=self.listen, daemon=True).start()
+        threading.Thread(target=self.watchdog_loop, daemon=True).start()
+        return True
 
     def listen(self):
-        while True:
+        while self.running:
             try:
                 data, addr = self.sock.recvfrom(4096)
+            except socket.timeout as e:
+                continue
+            except OSError as e:
+                # Socket was closed during shutdown
+                if self.running:
+                    self.logger.log("SYSTEM", "ERROR", "SERVER", f"Error receiving data: {e}")
+                continue
+
+            try:
                 self.handle_message(data, addr)
             except Exception as e:
-                self.logger.log("SYSTEM", "ERROR", "SERVER", f"Error while receiving data: {e}")
+                # An error in one message must never crash the server thread
+                self.logger.log("SYSTEM", "ERROR", "SERVER", f"Error handling message from {addr}: {e}")
 
     def handle_message(self, data: bytes, addr: tuple):
         try:
-            msg = json.loads(data.decode("utf-8")) #Decode raw bytes to the JSON and then to the Python dict
-        except Exception as e:
-            self.logger.log("SYSTEM", "WARNING", "SERVER", f"Failed to parse JSON from {addr}: {e}")
+            msg = p.decode(data) #Decode raw bytes to the JSON and then to the Python dict
+        except ValueError as e:
+            self.logger.log("SYSTEM", "WARNING", "SERVER", f"Malformed message from {addr[0]}:{addr[1]} ({len(data)} B): {e} raw={data.hex()}")
             return
-
-        msg_type = msg.get("type") 
-
-        # Handling message from the register
-        if msg_type == "REGISTER": 
-            # Extracting type of sensor and sequence of this part
-            sensor_type = msg.get("sensor_type", "Unknown")
-            sensor_id = msg.get("sensor_id", "Unknown")
-            seq = msg.get("seq", 1) 
-
-            # Logging
-            self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor_type}:{sensor_id}", msg)
-
-            # 6-character random hex token
-            token = f"tok_{uuid.uuid4().hex[:6]}"
-
-            # Save the sensor session in server memory
-            self.sensors[sensor_id] = {
-                "token": token,
-                "type": sensor_type,
-                "addr": addr,
-                "last_seen": time.time(),
-                "last_keepalive_sent": 0,
-                "keepalive_count": 0,
-                "is_idle": False
-            }
-
-            # Acknowledgment message
-            ack_msg = {
-                "type": "ACK",
-                "seq": 1,
-                "ack_for":seq,
-                "token": token
-            }
-
-            # SEnd ACK back to the sensor
-            reply_bytes = json.dumps(ack_msg).encode("utf-8")
-            self.sock.sendto(reply_bytes, addr)
-
-            #Logs
-
-            self.logger.log("MESSAGE", "INFO", "SERVER", ack_msg)
-            self.logger.log("SYSTEM", "INFO", "SERVER", f"Registered new sensor {sensor_type}:{sensor_id} with token {token}")
+        # In the previous version this method was responding 
+        # for everything, now I make refactoring to make it 
+        # more readable and easier to change
+        msg_type = msg["type"]
+        if msg_type == "REGISTER":
+            self.handle_register(msg, addr)
         elif msg_type == "DATA":
-            #Getting the information 
-            sensor_id = msg.get("sensor_id", "Unknown")
-            token = msg.get("token")
-            seq = msg.get("seq", 1)
-            received_crc = msg.get("crc")
-
-            #Validation of the session token
-            sensor = self.sensors.get(sensor_id)
-            if not sensor or sensor["token"] != token:
-                # I don't put here sensor_type, because it can be one more calculation for useless sensor
-                self.logger.log("SYSTEM", "WARNING", "SERVER", f"Rejected DATA from {sensor_id}, token is invalid or unknown")
-                return
-
-            sensor_type = sensor["type"]
-
-            # Then we want to extract only the needed data to calculate and check crc
-            weather_data = {k: v for k, v in msg.items() if k not in ("type", "sensor_id", "token", "seq", "crc")}
-            
-            if not verify_crc(weather_data, received_crc):
-                # verifying of crc is failed, log it and prepare retransmit request
-                self.logger.log("SYSTEM", "WARNING", "SERVER", f"Integrity check for {sensor_id}:{sensor_type} failed, retransmission requested")
-                retr_msg = {
-                    "type": "RETRANSMIT_REQ",
-                    "sensor_id": sensor_id,
-                    "ack_for": seq
-                }
-                self.sock.sendto(json.dumps(retr_msg).encode("utf-8"), addr)
-                self.logger.log("MESSAGE", "INFO", "SERVER", retr_msg)
-                return
-
-            # In another cycle our data is valid, so updating sensor activity 
-            # adding: added dropping of the keepalive_count and so on, because in fact it's answer, that shows that the server is alive
-            sensor["last_seen"] = time.time()
-            sensor["keepalive_count"] = 0
-            sensor["is_idle"] = False
-
-            # Log received data 
-            self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor_type}:{sensor_id}", msg)
-
-            # Preparing acknowledgment message about everything is ok
-            ack_msg = {
-                "type": "ACK",
-                "seq": 1,
-                "ack_for": seq
-            }
-            
-            # Check if we should drop this ACK for testing(UAT5)
-            if self.drop_ack_count > 0 and (self.drop_ack_sensor is None or self.drop_ack_sensor == sensor_id):
-                self.drop_ack_count-=1
-                self.logger.log("SYSTEM", "WARNING", "SERVER", f"Simulated drop: ACK suppressed for{sensor_id} seq {seq} *{self.drop_ack_count} drops remaining")
-                print(f"[SERVER SIMULATION] Dropped ACK for {sensor_id} seq {seq}, ({self.drop_ack_count} drops remaining)")
-                return
-            
-            self.sock.sendto(json.dumps(ack_msg).encode("utf-8"), addr)
-            self.logger.log("MESSAGE","INFO","SERVER", ack_msg)
-            
+            self.handle_data(msg, addr, data)
         elif msg_type == "KEEPALIVE_ACK":
-            # If we get a reply from the tester, it means, that it's alive, so we are dropping keepalive_count and is_idle
-            sensor_id = msg.get("sensor_id")
-            token = msg.get("token")
-            sensor = self.sensors.get(sensor_id)
-            if sensor and sensor["token"] == token:
-                sensor["last_seen"] = time.time()
-                sensor["keepalive_count"] = 0
-                sensor["is_idle"] = False
-                self.logger.log("MESSAGE", "INFO", f"TESTER:{sensor['type']}:{sensor_id}", msg)
+            self.handle_keepalive_ack(msg, addr)
+        else:
+            self.logger.log("SYSTEM", "WARNING", "SERVER", f"Unexpected {msg_type} from {addr[0]}:{addr[1]}, ignored")
+
+    def handle_register(self, msg: dict, addr: tuple):
+        source = f"TESTER:{msg['sensor_type']}:{msg['sensor_id']}"
+        # Integrity check, if CRC failed, ignore so tester retransmits after timeout
+        if not msg["crc_ok"]:
+            self.logger.log_message(source, "Received", p.readable(msg), "WARNING")
+            self.logger.log("SYSTEM", "WARNING", "SERVER", f"Integrity check failed for REGISTER from {addr[0]}:{addr[1]}, ignored")
+            return
+        
+        self.logger.log_message(source, "Received", p.readable(msg))
+        key = (msg["type_code"], msg["num"])
 
     def watchdog_loop(self):
         # Background thread runs every second,
