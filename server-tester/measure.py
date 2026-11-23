@@ -14,15 +14,12 @@ import protocol as p
 UDP, IPV4, ETH, FCS, ETH_MIN_PAYLOAD, WIRE_EXTRA = 8, 20, 14, 4, 46, 20
 HOUR_MESSAGES = 360  # 3600 s / 10 s
 
-
 def frame_size(l7: int) -> int:
     # Size of Ethernet frame (header + payload with padding + FCS)
     return ETH + max(l7 + UDP + IPV4, ETH_MIN_PAYLOAD) + FCS
 
-
 def wire_size(l7: int) -> int:
     return frame_size(l7) + WIRE_EXTRA
-
 
 def sample_readings(sensor_type: str) -> dict:
     # Mid-range realistic values covering all required decimal places
@@ -31,7 +28,6 @@ def sample_readings(sensor_type: str) -> dict:
         v = mn + (mx - mn) * 0.537
         out[name] = int(v) if sc == 1 else round(v, len(str(sc)) - 1)
     return out
-
 
 # ---------- JSON (first phase implementation) ----------
 
@@ -45,7 +41,6 @@ def json_messages(type_code: int):
     ack = {"type": "ACK", "seq": 1, "ack_for": 123}
     return [len(json.dumps(m).encode()) for m in (reg, reg_ack, data, ack)]
 
-
 # ---------- Binary (our custom protocol) ----------
 
 def binary_messages(type_code: int):
@@ -54,7 +49,6 @@ def binary_messages(type_code: int):
             len(p.encode_reg_ack(1, type_code, 1, 0x1A2B)),
             len(p.encode_data(123, 0x1A2B, type_code, r)),
             len(p.encode_short(p.ACK, 123, 0x1A2B))]
-
 
 # ---------- CoAP (RFC 7252) + CBOR (RFC 8949) ----------
 
@@ -71,7 +65,6 @@ def cbor_len(value) -> int:
         return 5
     return 9
 
-
 def coap_messages(type_code: int):
     r = sample_readings(p.SENSOR_TYPES[type_code])
     header, token, uri_path, marker = 4, 2, 2, 1
@@ -81,15 +74,13 @@ def coap_messages(type_code: int):
     ack = header + token
     return [reg, reg_ack, data, ack]
 
-
 def useful_bits(type_code: int) -> int:
     return sum(p.field_bits(mn, mx, sc) for _, mn, mx, sc in p.SENSOR_FIELDS[p.SENSOR_TYPES[type_code]])
-
 
 def main():
     protocols = {"JSON": json_messages, "Binary": binary_messages, "CoAP+CBOR": coap_messages}
     names = ["REGISTER", "REG_ACK", "DATA", "ACK"]
-
+    
     print("Message sizes in bytes (L7 = application / L2 = Ethernet frame incl. padding)\n")
     print(f"{'Sensor':<12}{'Message':<10}" + "".join(f"{k + ' L7':>14}{k + ' L2':>14}" for k in protocols))
     for tc, t in enumerate(p.SENSOR_TYPES):
