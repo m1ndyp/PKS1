@@ -72,6 +72,7 @@ fm.experts = { e_crc, e_len }
 fm.prefs.port = Pref.uint("UDP port", 9000, "UDP port of the FIITMeteo server")
 
 -- Bit operations: older Wireshark (Lua 5.1/5.2) has "bit32"/"bit" libraries, Lua 5.3+ has native operators.
+-- Native operators are loaded from a string, so the file can be parsed also by old Lua versions
 local bxor, band, lshift
 if bit32 then
     bxor, band, lshift = bit32.bxor, bit32.band, bit32.lshift
@@ -182,4 +183,57 @@ function fm.dissector(tvb, pinfo, tree)
         local stype = math.floor(flags / 4)
         local plen = PAYLOAD_LEN[stype]
         subtree:add(f_token, tvb(2, 2))
-        info = info .. string.format(" token=0x%04x %s", tvb(2, 2
+        info = info .. string.format(" token=0x%04x %s", tvb(2, 2):uint(), SENSOR_TYPES[stype])
+        if flags % 4 >= 2 then info = info .. " RETX" end
+        if flags % 2 == 1 then info = info .. " CUSTOM" end
+
+        if len ~= 4 + plen + 2 then
+            subtree:add_proto_expert_info(e_len)
+        else
+            local ptree = subtree:add(f_payload, tvb(4, plen))
+            ptree:set_text(string.format("Payload: %s (%d B)", SENSOR_TYPES[stype], plen))
+            local bitpos = 0
+            for _, f in ipairs(SENSOR_FIELDS[stype]) do
+                local name, mn, scale, bits = f[1], f[2], f[4], f[5]
+                local raw = tvb(4, plen):bitfield(bitpos, bits)
+                local byte_start = math.floor(bitpos / 8)
+                local byte_end = math.floor((bitpos + bits - 1) / 8)
+                local range = tvb(4 + byte_start, byte_end - byte_start + 1)
+                local value = mn + raw / scale
+                local item = ptree:add(value_fields[name], range, value)
+                if name == "flood_risk" then
+                    item:append_text(" (" .. FLOOD_RISK[raw] .. ")")
+                end
+                item:append_text(string.format("  [bits %d-%d, raw %d]", bitpos, bitpos + bits - 1, raw))
+                bitpos = bitpos + bits
+            end
+            info = info .. add_crc(subtree, tvb, 4 + plen)
+        end
+
+    else
+        -- ACK, RETRANSMIT_REQ, REJECT, KEEPALIVE, KEEPALIVE_ACK: 4 B
+        if len ~= 4 then subtree:add_proto_expert_info(e_len) else
+            if msg_type == 5 and flags == 2 then
+                info = info .. " DUPLICATE_ID " .. add_sensor(subtree, tvb, 2)
+            else
+                subtree:add(f_token, tvb(2, 2))
+                if msg_type == 5 then info = info .. " " .. (REASONS[flags] or "?") end
+                info = info .. string.format(" token=0x%04x", tvb(2, 2):uint())
+            end
+        end
+    end
+
+    pinfo.cols.info = info
+    return len
+end
+
+local current_port = fm.prefs.port
+DissectorTable.get("udp.port"):add(current_port, fm)
+
+function fm.prefs_changed()
+    if current_port ~= fm.prefs.port then
+        DissectorTable.get("udp.port"):remove(current_port, fm)
+        current_port = fm.prefs.port
+        DissectorTable.get("udp.port"):add(current_port, fm)
+    end
+end

@@ -1,9 +1,7 @@
 import socket
 import random
-import json
 import sys
 import os
-import uuid
 import time
 import threading
 
@@ -22,7 +20,7 @@ class Server:
         self.ip = ip
         self.port = port
         self.logger = logger
-        self.running = True
+        self.running = False
 
         # For optimizing we only send 16bit token, because 
         # sensorID costs bits
@@ -31,6 +29,7 @@ class Server:
         # sensor unique id 
         self.by_sensor = {}
         self.lock = threading.Lock()
+        self.sock = None
 
         # drop the next X ACKs for UAT 5
         self.drop_ack_count = 0
@@ -45,7 +44,9 @@ class Server:
             print(f"Error: Could not bind to {self.ip}:{self.port} ({e})")
             self.sock.close()
             return False
-        
+
+        if hasattr(socket, "SIO_UDP_CONNRESET"):
+            self.sock.ioctl(socket.SIO_UDP_CONNRESET, False)
         self.sock.settimeout(0.5)
         self.running = True
         self.logger.log("SYSTEM", "INFO", "SERVER", f"Server listening on {self.ip}:{self.port}")
@@ -289,10 +290,6 @@ class Server:
             for data, addr, sensor_id in to_send:
                 self.send(data, addr, p.readable(p.decode(data), sensor_id=sensor_id))
 
-    def start_watchdog(self):
-        thread = threading.Thread(target=self.watchdog_loop, daemon=True)
-        thread.start()
-
     def show_sessions(self):
         # Displays all connected sensors and latest measurements
         with self.lock:
@@ -345,6 +342,7 @@ def main():
     console = input("Print logs also to console? (y/N): ").strip().lower() == "y"
     logger = Logger("server.log", console)
     # Retry loop in case the port is occupied by another program (P13 / P14)
+    server = None
     while True:
         ip = ask_ip("Enter server IP (0.0.0.0 = all interfaces)", "0.0.0.0")
         port = ask_port("Enter server port (1-65535)", 9000)
@@ -388,6 +386,6 @@ def main():
     except (KeyboardInterrupt, EOFError):
         print("\nShutting down server...")
     finally:
-        server.stop()
+        if server: server.stop()
 if __name__ == "__main__":
     main()

@@ -83,11 +83,6 @@ class Tester:
         for type_code in range(4):
             self.add_sensor(type_code, 1)
 
-    # Dictionary of sensors (sensor_id -> Sensor object). Default: one sensor of each type
-        self.sensors = {}
-        for type_code in range(4):
-            self.add_sensor(type_code, 1)
-
     def start(self, local_port: int) -> bool:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
