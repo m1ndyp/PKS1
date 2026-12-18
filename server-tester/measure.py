@@ -7,29 +7,34 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "helpful"))
 
 import protocol as p
 
-# Efficiency measurement: JSON (prototype) vs custom binary vs CoAP+CBOR (RFC 7252 / RFC 8949)
-# Scenario: 4 sensors (one of each type), 1 hour, DATA every 10 s, every DATA is ACKed
-# Overhead includes: UDP 8 B, IPv4 20 B, Ethernet II 14 B + FCS 4 B, min payload padding 46 B, wire preamble 8 B + IFG 12 B
+# Measurement of the efficiency: JSON protocol (first part) vs binary protocol vs CoAP + CBOR (used in practice)
+# Same scenario for all of them: 4 sensors (one of each type), 1 hour, DATA every 10 s, every DATA is ACKed
+# Lower layers are counted too: UDP 8 B, IPv4 20 B, Ethernet II 14 B + FCS 4 B,
+# minimal Ethernet payload is 46 B (shorter frames are padded!), on the wire also preamble 8 B + IFG 12 B
 
 UDP, IPV4, ETH, FCS, ETH_MIN_PAYLOAD, WIRE_EXTRA = 8, 20, 14, 4, 46, 20
 HOUR_MESSAGES = 360  # 3600 s / 10 s
 
+
 def frame_size(l7: int) -> int:
-    # Size of Ethernet frame (header + payload with padding + FCS)
+    # Size of the Ethernet frame (header + payload with padding + FCS)
     return ETH + max(l7 + UDP + IPV4, ETH_MIN_PAYLOAD) + FCS
+
 
 def wire_size(l7: int) -> int:
     return frame_size(l7) + WIRE_EXTRA
 
+
 def sample_readings(sensor_type: str) -> dict:
-    # Mid-range realistic values covering all required decimal places
+    # Middle values with all decimal places, so the JSON is not shorter by luck
     out = {}
     for name, mn, mx, sc in p.SENSOR_FIELDS[sensor_type]:
         v = mn + (mx - mn) * 0.537
         out[name] = int(v) if sc == 1 else round(v, len(str(sc)) - 1)
     return out
 
-# ---------- JSON (first phase implementation) ----------
+
+# ---------- JSON (exactly like in the first part, json.dumps with default separators) ----------
 
 def json_messages(type_code: int):
     t = p.SENSOR_TYPES[type_code]
@@ -41,7 +46,8 @@ def json_messages(type_code: int):
     ack = {"type": "ACK", "seq": 1, "ack_for": 123}
     return [len(json.dumps(m).encode()) for m in (reg, reg_ack, data, ack)]
 
-# ---------- Binary (our custom protocol) ----------
+
+# ---------- binary (our protocol) ----------
 
 def binary_messages(type_code: int):
     r = sample_readings(p.SENSOR_TYPES[type_code])
@@ -50,7 +56,11 @@ def binary_messages(type_code: int):
             len(p.encode_data(123, 0x1A2B, type_code, r)),
             len(p.encode_short(p.ACK, 123, 0x1A2B))]
 
+
 # ---------- CoAP (RFC 7252) + CBOR (RFC 8949) ----------
+# Confirmable POST /d with 2 B token, payload is CBOR map {"name": value}
+# Server answers with piggybacked ACK 2.04 Changed (header 4 B + token 2 B)
+# Registration is modeled as POST /r with CBOR {"t": type, "id": "T-01"} and answer 2.01 Created with 2 B token in payload
 
 def cbor_len(value) -> int:
     if isinstance(value, dict):
@@ -61,26 +71,30 @@ def cbor_len(value) -> int:
     if isinstance(value, int):
         v = abs(value)
         return 1 if v < 24 else 2 if v < 256 else 3 if v < 65536 else 5
+    # float: shortest exact form, 21.3 is not exact in float16/32, so libraries use float64 = 9 B
     if struct.unpack("!f", struct.pack("!f", value))[0] == value:
         return 5
     return 9
 
+
 def coap_messages(type_code: int):
     r = sample_readings(p.SENSOR_TYPES[type_code])
-    header, token, uri_path, marker = 4, 2, 2, 1
+    header, token, uri_path, marker = 4, 2, 2, 1  # Uri-Path option "d" = 1 B option header + 1 B value
     reg = header + token + uri_path + marker + cbor_len({"t": type_code, "id": p.make_sensor_id(type_code, 1)})
     reg_ack = header + token + marker + cbor_len({"tok": 0x1A2B})
     data = header + token + uri_path + marker + cbor_len(r)
     ack = header + token
     return [reg, reg_ack, data, ack]
 
+
 def useful_bits(type_code: int) -> int:
     return sum(p.field_bits(mn, mx, sc) for _, mn, mx, sc in p.SENSOR_FIELDS[p.SENSOR_TYPES[type_code]])
+
 
 def main():
     protocols = {"JSON": json_messages, "Binary": binary_messages, "CoAP+CBOR": coap_messages}
     names = ["REGISTER", "REG_ACK", "DATA", "ACK"]
-    
+
     print("Message sizes in bytes (L7 = application / L2 = Ethernet frame incl. padding)\n")
     print(f"{'Sensor':<12}{'Message':<10}" + "".join(f"{k + ' L7':>14}{k + ' L2':>14}" for k in protocols))
     for tc, t in enumerate(p.SENSOR_TYPES):
@@ -106,7 +120,7 @@ def main():
         print(f"{k:<12}{l7:>12}{l2:>12}{wire:>12}{100 * useful / wire:>9.2f}%{100 * wire / totals['JSON'][2]:>9.1f}%")
 
     print(f"\nUseful data (only measured values, minimal bits): {useful:.0f} B per hour")
-    print("Binary DATA: header 1 B + seq 1 B + token 2 B + CRC 2 B = 6 B overhead, remaining is bit-packed payload")
+    print("Binary DATA: header 1 B + seq 1 B + token 2 B + CRC 2 B = 6 B management, the rest is payload")
     print("Note: binary frames are smaller than 64 B, so Ethernet adds padding - on L2 the saving is smaller than on L7")
 
     try:
