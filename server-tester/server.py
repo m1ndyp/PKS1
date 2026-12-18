@@ -34,6 +34,7 @@ class Server:
         # drop the next X ACKs for UAT 5
         self.drop_ack_count = 0
         self.drop_ack_sensor = None
+        self.integrity_stats = {}
 
     def start(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -175,19 +176,29 @@ class Server:
     def handle_data(self, msg: dict, addr: tuple, raw: bytes):
         token = msg["token"]
         seq = msg["seq"]
-
+        
         with self.lock:
             sensor = self.sessions.get(token)
-
+        
         # Integrity check failed 
         if not msg["crc_ok"]:
-            name = f"{sensor['type']}:{sensor['sensor_id']}" if sensor else f"unknown sensor at {addr[0]}:{addr[1]}"
-            self.logger.log("MESSAGE", "WARNING", "SERVER", f"Received corrupted DATA raw={raw.hex()}")
-            self.logger.log("SYSTEM", "WARNING", "SERVER", f"Integrity check failed for {name}, retransmission requested")
-            # Request retransmission immediately
-            retr = p.encode_short(p.RETRANSMIT_REQ, seq, token)
-            self.send(retr, addr, p.readable(p.decode(retr)), "WARNING")
-            return
+            with self.lock:
+                if sensor is not None:
+                    sensor_type = sensor["type"]
+                    sensor_id = sensor["sensor_id"]
+                    key = (sensor_type, sensor_id)
+                    state = self.integrity_stats.setdefault(key, {"errors": 0, "first_error_ts": None})
+                    state["errors"] += 1
+                    if state["first_error_ts"] is None:
+                        state["first_error_ts"] = time.monotonic()
+                    self.logger.log("SYSTEM", "WARNING", "SERVER", f"Corrupted message from {sensor_type}:{sensor_id} (errors: {state['errors']})")
+                name = f"{sensor['type']}:{sensor['sensor_id']}" if sensor else f"unknown sensor at {addr[0]}:{addr[1]}"
+                self.logger.log("MESSAGE", "WARNING", "SERVER", f"Received corrupted DATA raw={raw.hex()}")
+                self.logger.log("SYSTEM", "WARNING", "SERVER", f"Integrity check failed for {name}, retransmission requested")
+                # Request retransmission immediately
+                retr = p.encode_short(p.RETRANSMIT_REQ, seq, token)
+                self.send(retr, addr, p.readable(p.decode(retr)), "WARNING")
+                return
 
         # Token validation
         if sensor is None:
@@ -205,7 +216,6 @@ class Server:
             reject = p.encode_reject(p.REASON_TYPE_MISMATCH, seq, token)
             self.send(reject, addr, p.readable(p.decode(reject)), "WARNING")
             return
-
         # Valid data: update activity and check for duplicate packets
         with self.lock:
             sensor["last_seen"] = time.monotonic()
@@ -221,7 +231,15 @@ class Server:
                 # Extract only weather measurements for logging and display
                 sensor["last_readings"] = {k: v for k, v in msg.items() if k in [f[0] for f in p.SENSOR_FIELDS[sensor["type"]]]}
                 sensor["received_count"] += 1
-
+        
+        with self.lock:
+            key = (sensor["type"], sensor["sensor_id"])
+            state = self.integrity_stats.get(key)
+            if state is not None and state["first_error_ts"] is not None:
+                elapsed_ms = round((time.monotonic() - state["first_error_ts"]) * 1000)
+                self.logger.log("SYSTEM", "INFO", "SERVER", f"Recovered {sensor['type']}:{sensor['sensor_id']} after {elapsed_ms} ms")
+                state["first_error_ts"] = None
+        
         if duplicate:
             self.logger.log_message(source, "Received duplicate", p.readable(msg, sensor_id=sensor["sensor_id"]), "NOTICE")
         else:
