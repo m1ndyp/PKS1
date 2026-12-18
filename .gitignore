@@ -1,0 +1,4 @@
+__pycache__/
+*.log
+docs/
+server-tester-final/
